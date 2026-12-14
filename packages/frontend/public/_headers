@@ -1,0 +1,10 @@
+# Nobody may frame the editor or the API. Only the About page may be embedded,
+# and only by the Sovereign Cyber website.
+/*
+  Content-Security-Policy: frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+
+/about
+  ! Content-Security-Policy
+  Content-Security-Policy: frame-ancestors 'self' https://sovereigncyber.us https://www.sovereigncyber.us

@@ -13,7 +13,7 @@ import OdtExportButton from './components/odt/OdtExportButton';
 import PrintButton from './components/pdf/PrintButton';
 import SettingsPage from './components/SettingsPage';
 import HelpPage from './components/HelpPage';
-import { Save, CheckCircle, AlertCircle, Loader2, Palette, Settings, HelpCircle, Moon, Sun, Pencil, ArrowLeft, X, LogOut, Download, Upload, Eye, EyeOff } from 'lucide-react';
+import { Save, CheckCircle, AlertCircle, Loader2, Palette, Settings, HelpCircle, Moon, Sun, Pencil, ArrowLeft, X, LogOut, Download, Upload, Eye, EyeOff, Globe } from 'lucide-react';
 
 type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 type AppMode = 'preview' | 'editor';
@@ -399,6 +399,15 @@ export default function App() {
             <PrintButton />
             <PdfExportButton resume={resolved} theme={theme} language={language} />
             <OdtExportButton resume={resolved} theme={theme} language={language} />
+            <a
+              href={`/about${language === 'de' ? '?lang=de' : ''}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-1.5 rounded-md border border-gray-300 dark:border-gray-600 px-2.5 py-1.5 text-sm font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700"
+            >
+              <Globe size={14} />
+              Web page
+            </a>
             <button
               aria-label="Toggle dark mode"
               onClick={toggleDarkMode}
