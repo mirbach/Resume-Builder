@@ -294,6 +294,36 @@ export async function authGuard(request: Request, env: Env): Promise<Response | 
   }
 }
 
+// ---- Public view ----
+
+/**
+ * Which resume anonymous visitors see. Stored in KV under "public:config" as
+ * { "owner": "<userId of the admin>", "theme": "<global theme filename>" }.
+ * Only this owner's resume, the chosen global theme and this owner's uploads are
+ * ever served without a token. Writes always require a token.
+ */
+export interface PublicConfig {
+  owner?: string;
+  theme: string;
+}
+
+export async function getPublicConfig(env: Env): Promise<PublicConfig> {
+  try {
+    const raw = await env.RESUME_KV.get('public:config');
+    const cfg = raw ? (JSON.parse(raw) as Partial<PublicConfig>) : {};
+    const owner = typeof cfg.owner === 'string' && /^[a-f0-9]{64}$/.test(cfg.owner) ? cfg.owner : undefined;
+    const theme = typeof cfg.theme === 'string' && cfg.theme ? sanitizeFilename(cfg.theme) : 'default';
+    return { owner, theme };
+  } catch {
+    return { theme: 'default' };
+  }
+}
+
+/** True when the request carries no credentials at all (an anonymous visitor). */
+export function isAnonymous(request: Request): boolean {
+  return !request.headers.get('Authorization');
+}
+
 // ---- Default data ----
 
 export const DEFAULT_RESUME = {

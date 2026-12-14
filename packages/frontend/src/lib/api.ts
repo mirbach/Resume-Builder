@@ -63,6 +63,15 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
   return json.data as T;
 }
 
+// Public view: the owner's resume and theme for anonymous visitors. Deliberately sends
+// no Authorization header and does not go through request().
+export async function getPublicResume(): Promise<{ resume: ResumeData; theme: ResumeTheme }> {
+  const res = await fetch(`${API_BASE}/public`);
+  const json = (await res.json()) as ApiResponse<{ resume: ResumeData; theme: ResumeTheme }>;
+  if (!res.ok || !json.success) throw new Error(json.error || 'Public resume not available');
+  return json.data as { resume: ResumeData; theme: ResumeTheme };
+}
+
 // Resume
 export async function getResume(): Promise<ResumeData> {
   return request<ResumeData>('/resume');

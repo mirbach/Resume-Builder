@@ -1,4 +1,4 @@
-import { type Env, json, err, authGuard, DEFAULT_SETTINGS } from '../_shared/helpers';
+import { type Env, json, ok, err, authGuard, DEFAULT_SETTINGS } from '../_shared/helpers';
 
 interface AppSettings {
   auth: { enabled: boolean; provider: string; clientId: string; authority: string; redirectUri: string; scopes: string[] };

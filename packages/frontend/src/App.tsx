@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import type { ResumeData, ResumeTheme, AppSettings, Language, ResolvedResume } from './lib/types';
-import { getResume, saveResume, getTheme, getThemes, getSettings, setAuthToken, exportResumeJson, importResumeJson, AuthExpiredError } from './lib/api';
+import { getResume, saveResume, getTheme, getThemes, getSettings, getPublicResume, setAuthToken, exportResumeJson, importResumeJson, AuthExpiredError } from './lib/api';
 import { buildAuthUrl, exchangeCodeForToken, getApiToken, storeToken, validateOAuthState, clearToken, buildLogoutUrl, isTokenExpired, getUser } from './lib/auth';
 import { resolveResume } from './lib/resolve';
 import ResumeEditor from './components/editor/ResumeEditor';
@@ -121,13 +121,13 @@ export default function App() {
           }
         }
 
-        // If auth is enabled and the stored token has expired, redirect to sign-in immediately.
+        // If auth is enabled and the stored token has expired, drop it and fall through
+        // to the public view below; the visitor signs in again via the Edit button.
         if (settings?.auth.enabled && apiToken && isTokenExpired(apiToken)) {
           clearToken();
           setAuthToken(null);
-          const url = await buildAuthUrl(settings.auth);
-          window.location.href = url;
-          return;
+          setCurrentUser(null);
+          apiToken = null;
         }
 
         // If this is an OAuth callback (?code= present), skip the data fetch —
@@ -138,12 +138,21 @@ export default function App() {
           return;
         }
 
-        // Auth is enabled but there is no token — redirect to sign-in rather than
-        // hitting the API and receiving a 401.
+        // Auth is enabled but there is no token: anyone may read the public resume.
+        // Only the Edit button leads to sign-in. If no public resume is configured,
+        // fall back to sign-in as before.
         if (settings?.auth.enabled && !apiToken) {
-          const url = await buildAuthUrl(settings.auth);
-          window.location.href = url;
-          return;
+          try {
+            const pub = await getPublicResume();
+            setResumeData(pub.resume);
+            setTheme(pub.theme);
+            setMode('preview');
+            return;
+          } catch {
+            const url = await buildAuthUrl(settings.auth);
+            window.location.href = url;
+            return;
+          }
         }
 
         const resume = await getResume();

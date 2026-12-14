@@ -1,4 +1,4 @@
-import { type Env, err, authGuard } from '../../../_shared/helpers';
+import { type Env, err, authGuard, getPublicConfig, isAnonymous } from '../../../_shared/helpers';
 
 const MIME_FROM_EXT: Record<string, string> = {
   jpg: 'image/jpeg',
@@ -10,18 +10,20 @@ const MIME_FROM_EXT: Record<string, string> = {
 
 // GET /api/uploads/:userId/:filename — serve a user's uploaded file (multi-user mode)
 export const onRequestGet: PagesFunction<Env> = async ({ request, env, params }) => {
-  // Require authentication — this endpoint only exists in multi-user (auth-enabled) mode
-  const guard = await authGuard(request, env);
-  if (guard instanceof Response) return guard;
-
   // Only allow hex characters for userId (SHA-256 hash)
   const rawUserId = Array.isArray(params.userId) ? params.userId[0] : params.userId;
   const userId = rawUserId.replace(/[^a-f0-9]/g, '');
   if (!userId) return err('Invalid user', 400);
 
-  // Object-level authorization: the authenticated user may only fetch their own uploads.
-  // guard.userId is the SHA-256 userId when auth is enabled; guard is null when disabled.
-  if (guard !== null && guard.userId !== userId) return err('Forbidden', 403);
+  // Anonymous visitors may only fetch the public owner's files (photo, logo of the public resume).
+  const publicOwner = isAnonymous(request) ? (await getPublicConfig(env)).owner : undefined;
+  if (!(publicOwner && publicOwner === userId)) {
+    // Everyone else must be signed in, and may only fetch their own uploads.
+    // guard.userId is the SHA-256 userId when auth is enabled; guard is null when disabled.
+    const guard = await authGuard(request, env);
+    if (guard instanceof Response) return guard;
+    if (guard !== null && guard.userId !== userId) return err('Forbidden', 403);
+  }
 
   const rawFilename = Array.isArray(params.filename) ? params.filename[0] : params.filename;
   const filename = rawFilename.replace(/[^a-zA-Z0-9._-]/g, '');
