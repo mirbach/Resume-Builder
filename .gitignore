@@ -8,3 +8,6 @@ packages/backend/data/resume.json
 packages/backend/data/themes/*.json
 !packages/backend/data/themes/default.json
 *.tsbuildinfo
+
+# Local Cloudflare dev state (wrangler pages dev)
+.wrangler/
