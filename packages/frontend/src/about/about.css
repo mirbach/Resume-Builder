@@ -311,9 +311,16 @@
   flex-shrink: 0;
   height: 64px;
   min-width: 140px;
-  background: var(--c-muted);
+  /* Dark card with a hairline border, like the website: nothing bright on the dark page. */
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
   border-radius: 4px;
   overflow: hidden;
+  transition: border-color 0.2s ease;
+}
+.ab-logo:hover,
+.ab-logo:focus-within {
+  border-color: oklch(0.72 0.13 155 / 0.5);
 }
 .ab-logo-body {
   display: flex;
@@ -327,14 +334,18 @@ a.ab-logo-body {
   cursor: pointer;
 }
 a.ab-logo-body img {
-  transition: transform 0.2s ease;
+  transition: transform 0.2s ease, opacity 0.2s ease;
 }
 a.ab-logo-body:hover img,
 a.ab-logo-body:focus-visible img {
   transform: scale(1.06);
+  opacity: 1;
 }
 .ab-logo a.ab-logo-body:focus-visible {
   outline-offset: -3px;
+}
+.ab-logo img.is-tall {
+  max-height: 46px;
 }
 .ab-logo img {
   display: block;
@@ -343,8 +354,10 @@ a.ab-logo-body:focus-visible img {
   width: auto;
   object-fit: contain;
   user-select: none;
-  /* White logo backgrounds (JPEGs) take the tile colour instead of showing as boxes. */
-  mix-blend-mode: multiply;
+  /* Every logo is drawn as one soft light tone (they are transparent PNGs), so nothing
+     glares; it brightens on hover or focus. */
+  filter: brightness(0) invert(1);
+  opacity: 0.75;
 }
 @keyframes ab-marquee {
   from {
