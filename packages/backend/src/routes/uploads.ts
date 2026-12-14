@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import multer from 'multer';
 import path from 'path';
+import { randomUUID } from 'crypto';
 import { subToUserId } from '../lib/storage.js';
 import { getProvider, ensureUserData } from '../lib/get-provider.js';
 
@@ -22,11 +23,12 @@ const upload = multer({
 
 const router = Router();
 
-// POST /api/upload/:type - upload a photo or logo (replaces any previous file)
+// POST /api/upload/:type - upload a photo, logo or client logo.
+// photo and logo replace any previous file; client logos get a unique name.
 router.post('/:type', upload.single('file'), async (req: Request, res: Response) => {
   const type = req.params.type;
-  if (type !== 'photo' && type !== 'logo') {
-    res.status(400).json({ success: false, error: 'Upload type must be "photo" or "logo"' });
+  if (type !== 'photo' && type !== 'logo' && type !== 'client') {
+    res.status(400).json({ success: false, error: 'Upload type must be "photo", "logo" or "client"' });
     return;
   }
   if (!req.file) {
@@ -42,7 +44,7 @@ router.post('/:type', upload.single('file'), async (req: Request, res: Response)
 
   try {
     const provider = await getProvider();
-    const filename = `${type}${ext}`;
+    const filename = type === 'client' ? `client-${randomUUID()}${ext}` : `${type}${ext}`;
 
     if (req.user) {
       await ensureUserData(provider, req.user.sub);
@@ -52,7 +54,7 @@ router.post('/:type', upload.single('file'), async (req: Request, res: Response)
       // Remove any previously uploaded file with the same base name
       const existing = await provider.listBinaryKeys(prefix);
       for (const k of existing) {
-        if (k.startsWith(`${type}.`)) {
+        if (type !== 'client' && k.startsWith(`${type}.`)) {
           await provider.deleteBinary(`${prefix}${k}`).catch(() => undefined);
         }
       }
@@ -65,7 +67,7 @@ router.post('/:type', upload.single('file'), async (req: Request, res: Response)
       const prefix = 'uploads/';
       const existing = await provider.listBinaryKeys(prefix);
       for (const k of existing) {
-        if (k.startsWith(`${type}.`)) {
+        if (type !== 'client' && k.startsWith(`${type}.`)) {
           await provider.deleteBinary(`${prefix}${k}`).catch(() => undefined);
         }
       }

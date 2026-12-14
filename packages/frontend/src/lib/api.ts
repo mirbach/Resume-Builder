@@ -141,7 +141,7 @@ export async function deleteTheme(name: string): Promise<void> {
 // File uploads
 export async function uploadFile(
   file: File,
-  type: 'photo' | 'logo'
+  type: 'photo' | 'logo' | 'client'
 ): Promise<{ path: string; filename: string }> {
   const formData = new FormData();
   formData.append('file', file);
