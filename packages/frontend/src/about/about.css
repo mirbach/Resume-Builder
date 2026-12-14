@@ -7,6 +7,7 @@
   --c-bg-deep: oklch(0.13 0.01 160);
   --c-surface: oklch(0.21 0.012 160);
   --c-text: oklch(0.95 0.006 160);
+  --c-heading: oklch(0.86 0.008 160); /* same softer shade as the website's headings */
   --c-muted: oklch(0.68 0.012 160);
   --c-faint: oklch(0.55 0.012 160);
   --c-border: oklch(0.28 0.015 160);
@@ -45,6 +46,7 @@
   font-weight: 600;
   margin: 0;
   line-height: 1.2;
+  color: var(--c-heading);
 }
 .about p {
   margin: 0;
