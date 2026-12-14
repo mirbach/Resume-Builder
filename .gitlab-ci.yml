@@ -1,0 +1,80 @@
+# Build, type-check and deploy the Resume Builder to Cloudflare Pages.
+#
+#   check    every push and merge request: install, type-check, build
+#   audit    every push and merge request: known vulnerabilities in what ships
+#   deploy   main only: build the frontend, then `wrangler pages deploy`
+#
+# Required CI/CD variables (Settings > CI/CD > Variables, masked; protected if
+# `main` is a protected branch, which it is by default):
+#   CLOUDFLARE_API_TOKEN    API token with "Cloudflare Pages: Edit" on the account
+#   CLOUDFLARE_ACCOUNT_ID   Cloudflare account id
+# The KV namespace for the API is bound in wrangler.toml (RESUME_KV).
+
+stages:
+  - check
+  - deploy
+
+# One pipeline per push: a branch with an open merge request only gets the merge
+# request pipeline (Renovate and feature branches would otherwise run everything twice).
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_BRANCH
+
+default:
+  image: node:22
+  cache:
+    key:
+      files:
+        - package-lock.json
+    paths:
+      - .npm/
+
+variables:
+  npm_config_cache: "$CI_PROJECT_DIR/.npm"
+  npm_config_fund: "false"
+  npm_config_audit: "false"
+  WRANGLER_SEND_METRICS: "false"
+
+check:
+  stage: check
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH
+  script:
+    - npm ci
+    # Edge API (Cloudflare Pages Functions)
+    - npx tsc --noEmit -p functions
+    # Express backend (local development) and the React frontend, including the type-check
+    - npm run build
+
+# Fails the pipeline when a package that ships to production has a known high or
+# critical vulnerability. Build-only tooling is not part of this check.
+audit:
+  stage: check
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH
+  script:
+    - npm audit --omit=dev --audit-level=high
+
+deploy:
+  stage: deploy
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  # One deploy at a time; a newer pipeline waits instead of racing the older one.
+  resource_group: cloudflare-production
+  environment:
+    name: production
+    url: https://andreasmirbach.sovereigncyber.us
+  script:
+    - |
+      for v in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID; do
+        eval "val=\${$v:-}"
+        [ -n "$val" ] || { echo "Missing CI/CD variable $v (see the header of .gitlab-ci.yml)"; exit 1; }
+      done
+    - npm ci
+    - npm run build -w packages/frontend
+    - npx wrangler pages deploy packages/frontend/dist --project-name resume-builder --branch main --commit-dirty=true
