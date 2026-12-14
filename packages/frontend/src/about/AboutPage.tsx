@@ -117,6 +117,7 @@ function safeUrl(url?: string): string | undefined {
 interface Client {
   name: string;
   logo: string;
+  url?: string;
 }
 
 /** One entry per client company (case-insensitive), taken from projects that have a client logo. */
@@ -124,11 +125,20 @@ function clientsWithLogo(resume: ResolvedResume): Client[] {
   const byName = new Map<string, Client>();
   for (const p of resume.projects) {
     const name = p.company?.trim();
-    if (!name || !p.clientLogo) continue;
+    if (!name) continue;
     const key = name.toLowerCase();
-    if (!byName.has(key)) byName.set(key, { name, logo: p.clientLogo });
+    const entry = byName.get(key);
+    const url = safeUrl(p.clientWebsite);
+    if (entry) {
+      // The logo and the website may sit on different projects of the same client.
+      if (!entry.logo && p.clientLogo) entry.logo = p.clientLogo;
+      if (!entry.url && url) entry.url = url;
+    } else {
+      byName.set(key, { name, logo: p.clientLogo ?? '', url });
+    }
   }
-  return [...byName.values()];
+  // A client is named only if it has a logo.
+  return [...byName.values()].filter((c) => c.logo);
 }
 
 /**
@@ -145,7 +155,22 @@ function ClientBanner({ clients, label }: { clients: Client[]; label: string }) 
     <ul className="ab-marquee-half" aria-hidden={hidden || undefined}>
       {half.map((c, i) => (
         <li className="ab-logo" key={`${c.name}-${i}`}>
-          <img src={c.logo} alt={hidden ? '' : c.name} loading="eager" draggable={false} />
+          {c.url ? (
+            <a
+              className="ab-logo-body"
+              href={c.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              // The repeated half is hidden from assistive technology, so keep it out of the tab order too.
+              tabIndex={hidden ? -1 : undefined}
+            >
+              <img src={c.logo} alt={hidden ? '' : c.name} loading="eager" draggable={false} />
+            </a>
+          ) : (
+            <span className="ab-logo-body">
+              <img src={c.logo} alt={hidden ? '' : c.name} loading="eager" draggable={false} />
+            </span>
+          )}
         </li>
       ))}
     </ul>

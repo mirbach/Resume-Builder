@@ -236,6 +236,20 @@ export default function ProjectsForm({ data, onChange, lang = 'en' }: Props) {
                 value={entry.clientLogo}
                 onChange={(clientLogo) => updateEntry(entryIndex, { ...entry, clientLogo })}
               />
+              <div>
+                <label className="block text-sm font-medium text-gray-700">Client website (optional)</label>
+                <input
+                  type="text"
+                  className={inputClasses}
+                  value={entry.clientWebsite || ''}
+                  placeholder="https://www.client.com"
+                  onChange={(e) => updateEntry(entryIndex, { ...entry, clientWebsite: e.target.value || undefined })}
+                />
+                <p className="mt-1 text-xs text-gray-500">
+                  Makes the client's logo in the About page banner a link that opens this site in a new tab.
+                  One entry per client is enough.
+                </p>
+              </div>
 
               <BilingualField
                 label="Period (optional)"

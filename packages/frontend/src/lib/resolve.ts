@@ -72,6 +72,7 @@ export function resolveResume(data: ResumeData, lang: Language): ResolvedResume 
       technologies: p.technologies,
       link: p.link,
       clientLogo: p.clientLogo,
+      clientWebsite: p.clientWebsite,
       period: p.period ? resolve(p.period, lang) : undefined,
       achievements: (p.achievements ?? []).map((ach) => ({
         id: ach.id,

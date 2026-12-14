@@ -290,7 +290,8 @@
   width: max-content;
   animation: ab-marquee var(--ab-marquee-seconds, 40s) linear infinite;
 }
-.ab-marquee:hover .ab-marquee-track {
+.ab-marquee:hover .ab-marquee-track,
+.ab-marquee:focus-within .ab-marquee-track {
   animation-play-state: paused;
 }
 .ab-marquee-dup {
@@ -305,15 +306,33 @@
 }
 /* A light tile keeps any logo legible, whatever its own colours or background. */
 .ab-logo {
-  display: flex;
-  align-items: center;
-  justify-content: center;
   flex-shrink: 0;
   height: 64px;
   min-width: 140px;
-  padding: 0 24px;
   background: oklch(0.95 0.006 160);
   border-radius: 4px;
+  overflow: hidden;
+}
+.ab-logo-body {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  padding: 0 24px;
+}
+a.ab-logo-body {
+  cursor: pointer;
+}
+a.ab-logo-body img {
+  transition: transform 0.2s ease;
+}
+a.ab-logo-body:hover img,
+a.ab-logo-body:focus-visible img {
+  transform: scale(1.06);
+}
+.ab-logo a.ab-logo-body:focus-visible {
+  outline-offset: -3px;
 }
 .ab-logo img {
   display: block;
