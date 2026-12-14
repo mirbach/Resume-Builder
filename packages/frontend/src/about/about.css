@@ -311,7 +311,7 @@
   flex-shrink: 0;
   height: 64px;
   min-width: 140px;
-  background: oklch(0.95 0.006 160);
+  background: var(--c-muted);
   border-radius: 4px;
   overflow: hidden;
 }
