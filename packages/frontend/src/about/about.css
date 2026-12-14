@@ -297,7 +297,9 @@
 .ab-marquee-dup {
   display: contents;
 }
-.ab-marquee-half {
+/* `.about ul { padding: 0 }` is more specific than a lone class, so repeat .about here;
+   the trailing padding is the gap where the loop wraps from the last logo to the first. */
+.about .ab-marquee-half {
   display: flex;
   flex-shrink: 0;
   align-items: center;
