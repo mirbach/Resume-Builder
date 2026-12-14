@@ -22,6 +22,9 @@ import type { Language, ResolvedResume, ResumeTheme } from '../lib/types';
  */
 
 const SITE_URL = 'https://sovereigncyber.us';
+
+/** Shown as "50+ projects delivered". The resume lists fewer, so this is not derived from it. */
+const PROJECTS_DELIVERED = 50;
 export const EMBED_HEIGHT_MESSAGE = 'sovereign-about:height';
 
 const COPY: Record<Language, Record<string, string>> = {
@@ -319,11 +322,12 @@ export default function AboutPage() {
     { href: safeUrl(personal.website), label: 'Website', icon: <GlobeIcon /> },
   ].filter((l) => l.href);
   const stats = [
-    { value: years, label: t.years },
-    { value: resume.experience.length, label: t.companies },
-    { value: resume.projects.length, label: t.projectCount },
-    { value: resume.certifications.length, label: t.certs },
-  ].filter((s) => s.value > 0);
+    { count: years, shown: `${years}+`, label: t.years },
+    { count: resume.experience.length, shown: String(resume.experience.length), label: t.companies },
+    // The resume lists only a selection of projects, so this is a fixed figure, not a count.
+    { count: PROJECTS_DELIVERED, shown: `${PROJECTS_DELIVERED}+`, label: t.projectCount },
+    { count: resume.certifications.length, shown: String(resume.certifications.length), label: t.certs },
+  ].filter((s) => s.count > 0);
   const reveal = !embed;
   const clients = clientsWithLogo(resume);
   const initials = personal.name
@@ -392,7 +396,7 @@ export default function AboutPage() {
               <ul>
                 {stats.map((s) => (
                   <li key={s.label} className="ab-stat">
-                    <b>{s.value}{s.label === t.years ? '+' : ''}</b>
+                    <b>{s.shown}</b>
                     <span>{s.label}</span>
                   </li>
                 ))}
