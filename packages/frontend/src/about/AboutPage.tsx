@@ -17,7 +17,8 @@ import type { Language, ResolvedResume, ResumeTheme } from '../lib/types';
  *   ?lang=de          German copy (default: English)
  *
  * Deliberately left out of a public page: the phone number, the references (they name
- * other people) and the project list (it names clients). Only the project count is shown.
+ * other people) and the project list. A client is named only by uploading its logo to a
+ * project (editor → Projects → Client logo); those logos run in the banner below the stats.
  */
 
 const SITE_URL = 'https://sovereigncyber.us';
@@ -32,6 +33,7 @@ const COPY: Record<Language, Record<string, string>> = {
     career: 'Career',
     products: 'Products I built',
     credentials: 'Credentials',
+    clients: 'Clients I have worked with',
     certifications: 'Certifications',
     education: 'Education',
     languages: 'Languages',
@@ -57,6 +59,7 @@ const COPY: Record<Language, Record<string, string>> = {
     career: 'Karriere',
     products: 'Produkte, die ich gebaut habe',
     credentials: 'Qualifikationen',
+    clients: 'Kunden, für die ich gearbeitet habe',
     certifications: 'Zertifizierungen',
     education: 'Ausbildung',
     languages: 'Sprachen',
@@ -109,6 +112,57 @@ function safeUrl(url?: string): string | undefined {
   if (!url) return undefined;
   const withScheme = /^[a-z][a-z0-9+.-]*:/i.test(url) ? url : `https://${url}`;
   return /^https?:\/\//i.test(withScheme) ? withScheme : undefined;
+}
+
+interface Client {
+  name: string;
+  logo: string;
+}
+
+/** One entry per client company (case-insensitive), taken from projects that have a client logo. */
+function clientsWithLogo(resume: ResolvedResume): Client[] {
+  const byName = new Map<string, Client>();
+  for (const p of resume.projects) {
+    const name = p.company?.trim();
+    if (!name || !p.clientLogo) continue;
+    const key = name.toLowerCase();
+    if (!byName.has(key)) byName.set(key, { name, logo: p.clientLogo });
+  }
+  return [...byName.values()];
+}
+
+/**
+ * Logos running right to left. The track holds two identical halves and slides by exactly
+ * one half, so the loop has no visible seam; each half is repeated until it is wider than
+ * a large screen. The second half is hidden from assistive technology.
+ */
+function ClientBanner({ clients, label }: { clients: Client[]; label: string }) {
+  const repeat = Math.max(1, Math.ceil(12 / clients.length));
+  const half = Array.from({ length: repeat }, () => clients).flat();
+  // About 50 px per second, whatever the number of logos.
+  const seconds = Math.max(20, Math.round((half.length * 190) / 50));
+  const renderHalf = (hidden: boolean) => (
+    <ul className="ab-marquee-half" aria-hidden={hidden || undefined}>
+      {half.map((c, i) => (
+        <li className="ab-logo" key={`${c.name}-${i}`}>
+          <img src={c.logo} alt={hidden ? '' : c.name} loading="eager" draggable={false} />
+        </li>
+      ))}
+    </ul>
+  );
+  return (
+    <section className="ab-clients" aria-label={label}>
+      <div className="ab-wrap">
+        <div className="ab-eyebrow">{label}</div>
+      </div>
+      <div className="ab-marquee" style={{ ['--ab-marquee-seconds' as string]: `${seconds}s` }}>
+        <div className="ab-marquee-track">
+          {renderHalf(false)}
+          <div className="ab-marquee-dup">{renderHalf(true)}</div>
+        </div>
+      </div>
+    </section>
+  );
 }
 
 function Reveal({ enabled, children }: { enabled: boolean; children: ReactNode }) {
@@ -246,6 +300,7 @@ export default function AboutPage() {
     { value: resume.certifications.length, label: t.certs },
   ].filter((s) => s.value > 0);
   const reveal = !embed;
+  const clients = clientsWithLogo(resume);
   const initials = personal.name
     .split(/\s+/)
     .map((w) => w[0])
@@ -320,6 +375,8 @@ export default function AboutPage() {
             </div>
           </section>
         )}
+
+        {clients.length > 0 && <ClientBanner clients={clients} label={t.clients} />}
 
         {rest.length > 0 && (
           <section className="ab-section">

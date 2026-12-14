@@ -13,15 +13,18 @@ const MIME_TO_EXT: Record<string, string> = {
 
 const KNOWN_EXTS = ['.jpg', '.jpeg', '.png', '.gif', '.webp'];
 
-// POST /api/upload/photo  and  POST /api/upload/logo
-// Uses a fixed filename per type so new uploads replace old ones.
+// POST /api/upload/photo, /api/upload/logo and /api/upload/client
+// photo and logo use a fixed filename per type, so a new upload replaces the old one.
+// client (a project's client logo) gets a unique filename: there can be many of them.
 // Returns a user-scoped path when auth is enabled: /api/uploads/{userId}/{filename}
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
   const guard = await authGuard(request, env);
   if (guard instanceof Response) return guard;
 
   const type = Array.isArray(params.type) ? params.type[0] : params.type;
-  if (type !== 'photo' && type !== 'logo') return err('Upload type must be "photo" or "logo"', 400);
+  if (type !== 'photo' && type !== 'logo' && type !== 'client') {
+    return err('Upload type must be "photo", "logo" or "client"', 400);
+  }
 
   try {
     const formData = await request.formData();
@@ -35,12 +38,14 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
     const buffer = await file.arrayBuffer();
     if (buffer.byteLength > MAX_SIZE) return err('File too large (max 5 MB)', 400);
 
-    const filename = `${type}${ext}`;
+    const filename = type === 'client' ? `client-${crypto.randomUUID()}${ext}` : `${type}${ext}`;
 
     if (guard) {
       // Delete any previous upload for this type (different extension) for this user
-      for (const e of KNOWN_EXTS) {
-        await env.RESUME_KV.delete(`upload:${guard.userId}:${type}${e}`);
+      if (type !== 'client') {
+        for (const e of KNOWN_EXTS) {
+          await env.RESUME_KV.delete(`upload:${guard.userId}:${type}${e}`);
+        }
       }
 
       const base64 = arrayBufferToBase64(buffer);
@@ -54,8 +59,10 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
       });
     } else {
       // Auth disabled — legacy single-user mode
-      for (const e of KNOWN_EXTS) {
-        await env.RESUME_KV.delete(`upload:${type}${e}`);
+      if (type !== 'client') {
+        for (const e of KNOWN_EXTS) {
+          await env.RESUME_KV.delete(`upload:${type}${e}`);
+        }
       }
 
       const base64 = arrayBufferToBase64(buffer);

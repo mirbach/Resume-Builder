@@ -1,8 +1,10 @@
 import type { ProjectEntry, Achievement, EliteCategory, Language } from '../../../lib/types';
 import BilingualField from '../BilingualField';
 import CarReviewPanel from './CarReviewPanel';
-import { Plus, Trash2, X, GripVertical, ChevronDown, ChevronRight } from 'lucide-react';
+import { Plus, Trash2, X, GripVertical, ChevronDown, ChevronRight, Upload } from 'lucide-react';
 import { useState } from 'react';
+import { uploadFile } from '../../../lib/api';
+import { useAuthedImageSrc } from '../../../lib/useAuthedImageSrc';
 import { v4 as uuidv4 } from 'uuid';
 
 interface Props {
@@ -18,6 +20,70 @@ const ELITE_CATEGORIES: { value: EliteCategory; label: string; color: string }[]
   { value: 'transformation', label: 'Transformation', color: 'bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300' },
   { value: 'excellence', label: 'Excellence', color: 'bg-yellow-100 text-yellow-700 dark:bg-yellow-900/40 dark:text-yellow-300' },
 ];
+
+/** Upload (or remove) a client's logo. Clients with a logo appear in the About page banner. */
+function ClientLogoField({ value, onChange }: { value?: string; onChange: (path?: string) => void }) {
+  const preview = useAuthedImageSrc(value);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function handleUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setError(null);
+    setBusy(true);
+    try {
+      const result = await uploadFile(file, 'client');
+      onChange(result.path);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Upload failed');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div>
+      <label className="block text-sm font-medium text-gray-700">Client logo (optional)</label>
+      <div className="mt-1 flex items-center gap-3">
+        {value ? (
+          <>
+            {/* Light tile, like the banner on the About page, so dark logos stay visible */}
+            <span className="flex h-12 min-w-24 items-center justify-center rounded bg-gray-100 px-3">
+              <img src={preview} alt="Client logo" className="max-h-8 max-w-32 object-contain" />
+            </span>
+            <button
+              type="button"
+              onClick={() => onChange(undefined)}
+              aria-label="Remove client logo"
+              className="rounded-full bg-red-500 p-0.5 text-white hover:bg-red-600"
+            >
+              <X size={14} />
+            </button>
+          </>
+        ) : (
+          <label className="flex cursor-pointer items-center gap-2 rounded-md border border-dashed border-gray-300 px-3 py-2 text-sm text-gray-500 hover:border-blue-400">
+            <Upload size={14} />
+            {busy ? 'Uploading…' : 'Upload logo'}
+            <input
+              type="file"
+              className="hidden"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              disabled={busy}
+              onChange={handleUpload}
+            />
+          </label>
+        )}
+      </div>
+      <p className="mt-1 text-xs text-gray-500">
+        Shown in the client banner on the About page, which is public. Only clients with a logo appear;
+        one logo per client is enough (same company name = same logo). PNG, JPG, WebP or GIF, up to 5 MB.
+      </p>
+      {error && <p className="mt-1 text-xs text-red-600">{error}</p>}
+    </div>
+  );
+}
 
 function newAchievement(): Achievement {
   return { id: uuidv4(), challenge: { en: '', de: '' }, action: { en: '', de: '' }, result: { en: '', de: '' } };
@@ -165,6 +231,11 @@ export default function ProjectsForm({ data, onChange, lang = 'en' }: Props) {
                   />
                 </div>
               </div>
+
+              <ClientLogoField
+                value={entry.clientLogo}
+                onChange={(clientLogo) => updateEntry(entryIndex, { ...entry, clientLogo })}
+              />
 
               <BilingualField
                 label="Period (optional)"

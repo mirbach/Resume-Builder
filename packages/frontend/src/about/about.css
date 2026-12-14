@@ -272,6 +272,80 @@
   color: var(--c-muted);
 }
 
+/* ---- Client logo banner: runs right to left ---- */
+.ab-clients {
+  padding: 40px 0 44px;
+  border-bottom: 1px solid var(--c-border);
+}
+.ab-clients .ab-eyebrow {
+  margin-bottom: 20px;
+}
+.ab-marquee {
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 8%, #000 92%, transparent);
+  mask-image: linear-gradient(to right, transparent, #000 8%, #000 92%, transparent);
+}
+.ab-marquee-track {
+  display: flex;
+  width: max-content;
+  animation: ab-marquee var(--ab-marquee-seconds, 40s) linear infinite;
+}
+.ab-marquee:hover .ab-marquee-track {
+  animation-play-state: paused;
+}
+.ab-marquee-dup {
+  display: contents;
+}
+.ab-marquee-half {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 16px;
+  padding-right: 16px;
+}
+/* A light tile keeps any logo legible, whatever its own colours or background. */
+.ab-logo {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  height: 64px;
+  min-width: 140px;
+  padding: 0 24px;
+  background: oklch(0.95 0.006 160);
+  border-radius: 4px;
+}
+.ab-logo img {
+  display: block;
+  max-height: 32px;
+  max-width: 140px;
+  width: auto;
+  object-fit: contain;
+  user-select: none;
+  /* White logo backgrounds (JPEGs) take the tile colour instead of showing as boxes. */
+  mix-blend-mode: multiply;
+}
+@keyframes ab-marquee {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ab-marquee-track {
+    animation: none;
+    width: auto;
+  }
+  .ab-marquee-half {
+    flex-wrap: wrap;
+  }
+  .ab-marquee-dup {
+    display: none;
+  }
+}
+
 /* ---- Story ---- */
 .ab-story {
   max-width: 720px;

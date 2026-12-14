@@ -76,6 +76,8 @@ export interface ProjectEntry {
   link?: string;
   period?: BilingualText;
   achievements: Achievement[];
+  /** Client logo (upload path). Clients with a logo appear in the About page banner. */
+  clientLogo?: string;
 }
 
 export interface ProductEntry {
@@ -329,6 +331,7 @@ export interface ResolvedProject {
   link?: string;
   period?: string;
   achievements: ResolvedProjectAchievement[];
+  clientLogo?: string;
 }
 
 export interface ResolvedProduct {
