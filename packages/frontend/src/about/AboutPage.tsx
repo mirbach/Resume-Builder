@@ -6,7 +6,7 @@ import '@fontsource/space-grotesk/700.css';
 import './about.css';
 import { getPublicResume } from '../lib/api';
 import { resolveResume } from '../lib/resolve';
-import type { Language, ResolvedResume, ResumeTheme } from '../lib/types';
+import type { Language, ResolvedResume } from '../lib/types';
 
 /**
  * Public "About me" web page, rendered from the same data as the resume documents.
@@ -22,6 +22,9 @@ import type { Language, ResolvedResume, ResumeTheme } from '../lib/types';
  */
 
 const SITE_URL = 'https://sovereigncyber.us';
+
+/** The "Get in touch" buttons open a mail to this address. */
+const CONTACT_EMAIL = 'contact@sovereigncyber.us';
 
 /** Shown as "50+ projects delivered". The resume lists fewer, so this is not derived from it. */
 const PROJECTS_DELIVERED = 50;
@@ -268,7 +271,6 @@ export default function AboutPage() {
     () => (data.raw ? resolveResume(data.raw.resume, lang) : null),
     [data.raw, lang],
   );
-  const theme: ResumeTheme | undefined = data.raw?.theme;
 
   useEffect(() => {
     if (resume) document.title = `${resume.personal.name} — ${t.eyebrow} | Sovereign Cyber`;
@@ -315,7 +317,6 @@ export default function AboutPage() {
   const { personal } = resume;
   const { lead, rest } = splitSummary(resume.summary);
   const years = yearsOfExperience(resume);
-  const email = theme?.companyEmail || personal.email;
   const links = [
     { href: safeUrl(personal.linkedin), label: 'LinkedIn', icon: <LinkedInIcon /> },
     { href: safeUrl(personal.github), label: 'GitHub', icon: <GitHubIcon /> },
@@ -365,11 +366,9 @@ export default function AboutPage() {
               {personal.title && <div className="ab-role">{personal.title}</div>}
               <p className="ab-lead">{lead}</p>
               <div className="ab-actions">
-                {email && (
-                  <a className="ab-btn" href={`mailto:${email}`} target="_top">
-                    {t.contact}
-                  </a>
-                )}
+                <a className="ab-btn" href={`mailto:${CONTACT_EMAIL}`} target="_top">
+                  {t.contact}
+                </a>
                 {links.map((l) => (
                   <a key={l.label} className="ab-pill" href={l.href} target="_blank" rel="noopener noreferrer">
                     {l.icon}
@@ -600,19 +599,17 @@ export default function AboutPage() {
           </section>
         )}
 
-        {email && (
-          <section className="ab-cta">
-            <div className="ab-wrap">
-              <Reveal enabled={reveal}>
-                <h2>{t.ctaTitle}</h2>
-                <p>{t.ctaText}</p>
-                <a className="ab-btn" href={`mailto:${email}`} target="_top">
-                  {t.contact}
-                </a>
-              </Reveal>
-            </div>
-          </section>
-        )}
+        <section className="ab-cta">
+          <div className="ab-wrap">
+            <Reveal enabled={reveal}>
+              <h2>{t.ctaTitle}</h2>
+              <p>{t.ctaText}</p>
+              <a className="ab-btn" href={`mailto:${CONTACT_EMAIL}`} target="_top">
+                {t.contact}
+              </a>
+            </Reveal>
+          </div>
+        </section>
       </main>
 
       {!embed && (
