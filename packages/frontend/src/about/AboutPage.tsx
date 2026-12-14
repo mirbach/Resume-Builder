@@ -127,6 +127,12 @@ interface Client {
 }
 
 /** One entry per client company (case-insensitive), taken from projects that have a client logo. */
+/** Near-square marks (a symbol with little text) read too small at the wordmark height. */
+function markTall(e: React.SyntheticEvent<HTMLImageElement>) {
+  const img = e.currentTarget;
+  if (img.naturalHeight > img.naturalWidth * 1.1) img.classList.add('is-tall');
+}
+
 function clientsWithLogo(resume: ResolvedResume): Client[] {
   const byName = new Map<string, Client>();
   for (const p of resume.projects) {
@@ -170,11 +176,23 @@ function ClientBanner({ clients, label }: { clients: Client[]; label: string }) 
               // The repeated half is hidden from assistive technology, so keep it out of the tab order too.
               tabIndex={hidden ? -1 : undefined}
             >
-              <img src={c.logo} alt={hidden ? '' : c.name} loading="eager" draggable={false} />
+              <img
+                src={c.logo}
+                alt={hidden ? '' : c.name}
+                loading="eager"
+                draggable={false}
+                onLoad={markTall}
+              />
             </a>
           ) : (
             <span className="ab-logo-body">
-              <img src={c.logo} alt={hidden ? '' : c.name} loading="eager" draggable={false} />
+              <img
+                src={c.logo}
+                alt={hidden ? '' : c.name}
+                loading="eager"
+                draggable={false}
+                onLoad={markTall}
+              />
             </span>
           )}
         </li>
