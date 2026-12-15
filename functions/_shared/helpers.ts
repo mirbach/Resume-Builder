@@ -8,10 +8,15 @@ export interface Env {
 
 // ---- Response helpers ----
 
-export function json(data: unknown, status = 200): Response {
+export function json(data: unknown, status = 200, extraHeaders: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      // API responses carry per-user data: never let a browser or a shared cache keep them.
+      'Cache-Control': 'no-store',
+      ...extraHeaders,
+    },
   });
 }
 
@@ -50,10 +55,60 @@ interface AppSettings {
 
 // ---- SSRF prevention ----
 
-const PRIVATE_IP_RE =
-  /^(localhost|127\.|0\.|10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|::1|fc00:|fe80:)/i;
+/** Dotted-quad IPv4 literal -> [a,b,c,d], or null when the host is not an IPv4 literal. */
+function parseIPv4(host: string): number[] | null {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!m) return null;
+  const parts = m.slice(1).map(Number);
+  return parts.every((n) => n <= 255) ? parts : null;
+}
 
-function assertSafeUrl(url: string): void {
+function isPrivateIPv4([a, b]: number[]): boolean {
+  return (
+    a === 0 || // "this" network
+    a === 10 ||
+    a === 127 || // loopback
+    (a === 100 && b >= 64 && b <= 127) || // carrier-grade NAT
+    (a === 169 && b === 254) || // link-local, incl. cloud metadata (169.254.169.254)
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 192 && b === 0) || // IETF protocol assignments / TEST-NET
+    (a === 198 && (b === 18 || b === 19)) || // benchmarking
+    a >= 224 // multicast and reserved
+  );
+}
+
+/** True for hosts that must never be contacted on behalf of a request (SSRF). */
+export function isPrivateHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (!host) return true;
+  if (host === 'localhost' || /\.(localhost|local|internal|lan|home|corp|intranet)$/.test(host)) return true;
+
+  const v4 = parseIPv4(host);
+  if (v4) return isPrivateIPv4(v4);
+
+  if (host.includes(':')) {
+    // IPv6 literal: loopback, unspecified, unique-local (fc00::/7), link-local (fe80::/10), multicast
+    if (host === '::' || host === '::1') return true;
+    if (/^f[cd][0-9a-f]{2}:/.test(host) || /^fe[89ab][0-9a-f]:/.test(host) || /^ff[0-9a-f]{2}:/.test(host)) return true;
+    // IPv4-mapped (::ffff:a.b.c.d or ::ffff:aabb:ccdd)
+    const mapped = /^::ffff:(?:(\d+\.\d+\.\d+\.\d+)|([0-9a-f]{1,4}):([0-9a-f]{1,4}))$/.exec(host);
+    if (mapped) {
+      if (mapped[1]) {
+        const ip = parseIPv4(mapped[1]);
+        return !ip || isPrivateIPv4(ip);
+      }
+      const hi = parseInt(mapped[2], 16);
+      const lo = parseInt(mapped[3], 16);
+      return isPrivateIPv4([hi >> 8, hi & 255, lo >> 8, lo & 255]);
+    }
+    return false;
+  }
+  return false;
+}
+
+/** Throws unless the URL is an https URL without credentials that points at a public host. */
+export function assertSafeUrl(url: string): void {
   let parsed: URL;
   try {
     parsed = new URL(url);
@@ -61,7 +116,105 @@ function assertSafeUrl(url: string): void {
     throw new Error('Invalid URL');
   }
   if (parsed.protocol !== 'https:') throw new Error('URL must use HTTPS');
-  if (PRIVATE_IP_RE.test(parsed.hostname)) throw new Error('URL must not point to a private or loopback address');
+  if (parsed.username || parsed.password) throw new Error('URL must not contain credentials');
+  if (isPrivateHost(parsed.hostname)) throw new Error('URL must not point to a private or loopback address');
+}
+
+// ---- Request body, rate limit ----
+
+export class HttpError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+/** Reads a JSON request body, refusing anything larger than maxBytes. */
+export async function readJsonBody(request: Request, maxBytes: number): Promise<unknown> {
+  const declared = Number(request.headers.get('Content-Length') ?? 0);
+  if (declared > maxBytes) throw new HttpError(413, 'Request body too large');
+  const text = await request.text();
+  if (text.length > maxBytes) throw new HttpError(413, 'Request body too large');
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new HttpError(400, 'Invalid JSON');
+  }
+}
+
+export function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+/** Maps an error thrown while handling a request to a response (HttpError keeps its status). */
+export function errorResponse(e: unknown, fallback: string): Response {
+  return e instanceof HttpError ? err(e.message, e.status) : err(fallback);
+}
+
+/**
+ * Best-effort fixed-window rate limit kept in KV. KV is eventually consistent, so this is a
+ * brake against abuse (paid API keys, storage), not an exact meter. Returns a 429 Response
+ * when the caller is over the limit, otherwise null.
+ */
+export async function rateLimit(
+  env: Env,
+  request: Request,
+  scope: string,
+  userId: string | undefined,
+  limit: number,
+  windowSeconds: number,
+): Promise<Response | null> {
+  const who = userId ?? request.headers.get('CF-Connecting-IP') ?? 'anonymous';
+  const bucket = Math.floor(Date.now() / 1000 / windowSeconds);
+  const key = `rl:${scope}:${who}:${bucket}`;
+  try {
+    const used = Number((await env.RESUME_KV.get(key)) ?? 0);
+    if (used >= limit) {
+      return json({ success: false, error: 'Too many requests, please try again later.' }, 429, {
+        'Retry-After': String(windowSeconds),
+      });
+    }
+    await env.RESUME_KV.put(key, String(used + 1), { expirationTtl: Math.max(60, windowSeconds * 2) });
+  } catch {
+    // The limiter itself failing must not take the API down.
+  }
+  return null;
+}
+
+// ---- Image uploads ----
+
+export const IMAGE_MIME_TO_EXT: Record<string, string> = {
+  'image/jpeg': '.jpg',
+  'image/png': '.png',
+  'image/gif': '.gif',
+  'image/webp': '.webp',
+};
+
+/** Identifies an image by its first bytes (never trust the browser-supplied type). */
+export function sniffImageType(bytes: Uint8Array): string | null {
+  const at = (i: number, ...sig: number[]) => sig.every((b, k) => bytes[i + k] === b);
+  if (at(0, 0xff, 0xd8, 0xff)) return 'image/jpeg';
+  if (at(0, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) return 'image/png';
+  if (at(0, 0x47, 0x49, 0x46, 0x38) && (bytes[4] === 0x37 || bytes[4] === 0x39) && bytes[5] === 0x61) return 'image/gif';
+  if (at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50)) return 'image/webp';
+  return null;
+}
+
+/** Serves a stored data URL as an image, with headers that keep it inert if opened directly. */
+export function serveImage(dataUrl: string, filename: string, cacheControl: string): Response {
+  const match = /^data:([^;]+);base64,(.+)$/.exec(dataUrl);
+  if (!match || !(match[1] in IMAGE_MIME_TO_EXT)) return err('Corrupt upload data', 500);
+  const binary = atob(match[2]);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return new Response(bytes, {
+    headers: {
+      'Content-Type': match[1],
+      'Content-Disposition': `inline; filename="${filename}"`,
+      'Cache-Control': cacheControl,
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'; sandbox",
+    },
+  });
 }
 
 // ---- JWT / JWKS verification (Web Crypto API — Cloudflare Workers compatible) ----
@@ -80,10 +233,6 @@ interface JwkKey {
   y?: string;
 }
 
-interface OidcConfig {
-  jwks_uri: string;
-}
-
 interface JwtHeader {
   alg: string;
   kid?: string;
@@ -93,8 +242,15 @@ interface JwtClaims {
   iss?: string;
   aud?: string | string[];
   exp?: number;
+  nbf?: number;
   sub?: string;
 }
+
+const SUPPORTED_ALGS = ['RS256', 'RS384', 'RS512', 'ES256', 'ES384'];
+const CLOCK_SKEW_SECONDS = 60;
+const FETCH_TIMEOUT_MS = 5000;
+const JWKS_TTL_MS = 10 * 60 * 1000;
+const JWKS_REFRESH_COOLDOWN_MS = 60 * 1000;
 
 function base64UrlDecodeToBuffer(str: string): ArrayBuffer {
   // Pad to a multiple of 4, then decode
@@ -112,16 +268,60 @@ function jsonDecode(b64url: string): unknown {
 
 async function importSigningKey(key: JwkKey, alg: string): Promise<CryptoKey> {
   if (alg === 'RS256' || alg === 'RS384' || alg === 'RS512') {
+    if (key.kty !== 'RSA') throw new Error('Key type does not match algorithm');
     const hash = alg === 'RS256' ? 'SHA-256' : alg === 'RS384' ? 'SHA-384' : 'SHA-512';
     return crypto.subtle.importKey('jwk', key as JsonWebKey, { name: 'RSASSA-PKCS1-v1_5', hash }, false, ['verify']);
   }
-  if (alg === 'ES256') {
-    return crypto.subtle.importKey('jwk', key as JsonWebKey, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
-  }
-  if (alg === 'ES384') {
-    return crypto.subtle.importKey('jwk', key as JsonWebKey, { name: 'ECDSA', namedCurve: 'P-384' }, false, ['verify']);
+  if (alg === 'ES256' || alg === 'ES384') {
+    if (key.kty !== 'EC') throw new Error('Key type does not match algorithm');
+    return crypto.subtle.importKey(
+      'jwk',
+      key as JsonWebKey,
+      { name: 'ECDSA', namedCurve: alg === 'ES256' ? 'P-256' : 'P-384' },
+      false,
+      ['verify'],
+    );
   }
   throw new Error(`Unsupported JWT algorithm: ${alg}`);
+}
+
+// The identity provider's discovery document and signing keys, kept per isolate. Without this
+// every API call made two outbound requests, and a forged token (the issuer and client id are
+// public) could be used to hammer the identity provider.
+const jwksCache = new Map<string, { keys: JwkKey[]; fetchedAt: number }>();
+
+async function fetchJson(url: string): Promise<unknown> {
+  assertSafeUrl(url);
+  const res = await fetch(url, {
+    redirect: 'error', // a redirect could lead somewhere assertSafeUrl never saw
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    headers: { Accept: 'application/json' },
+  });
+  if (!res.ok) throw new Error(`Unexpected HTTP ${res.status}`);
+  return res.json();
+}
+
+async function loadJwks(authority: string, forceRefresh: boolean): Promise<JwkKey[]> {
+  const base = authority.replace(/\/$/, '');
+  const cached = jwksCache.get(base);
+  const age = cached ? Date.now() - cached.fetchedAt : Infinity;
+  if (cached && !forceRefresh && age < JWKS_TTL_MS) return cached.keys;
+  if (cached && forceRefresh && age < JWKS_REFRESH_COOLDOWN_MS) return cached.keys;
+
+  try {
+    const config = (await fetchJson(`${base}/.well-known/openid-configuration`)) as { issuer?: unknown; jwks_uri?: unknown };
+    if (typeof config.jwks_uri !== 'string' || typeof config.issuer !== 'string') throw new Error('Bad discovery document');
+    // OIDC Discovery §4.3: the issuer in the document must equal the URL it was fetched from.
+    if (config.issuer.replace(/\/$/, '') !== base) throw new Error('Issuer mismatch in discovery document');
+    const jwks = (await fetchJson(config.jwks_uri)) as { keys?: unknown };
+    if (!Array.isArray(jwks.keys)) throw new Error('Bad JWKS document');
+    const keys = jwks.keys as JwkKey[];
+    jwksCache.set(base, { keys, fetchedAt: Date.now() });
+    return keys;
+  } catch (e) {
+    if (cached) return cached.keys; // identity provider briefly unreachable: keep serving known keys
+    throw e;
+  }
 }
 
 /**
@@ -140,45 +340,42 @@ async function verifyJwt(token: string, authority: string, clientId: string): Pr
   } catch {
     return null;
   }
+  if (typeof header?.alg !== 'string' || !SUPPORTED_ALGS.includes(header.alg)) return null;
+  if (typeof claims !== 'object' || claims === null) return null;
 
-  // Expiry check
   const now = Math.floor(Date.now() / 1000);
-  if (claims.exp !== undefined && claims.exp < now) return null;
+  // exp is required: a token without an expiry would be valid forever.
+  if (typeof claims.exp !== 'number' || claims.exp + CLOCK_SKEW_SECONDS < now) return null;
+  if (claims.nbf !== undefined && (typeof claims.nbf !== 'number' || claims.nbf - CLOCK_SKEW_SECONDS > now)) return null;
 
-  // Issuer check — iss is required; reject tokens that omit it (RFC 7519 §4.1.1)
-  const tokenIss = (claims.iss ?? '').replace(/\/$/, '');
+  // Issuer check — iss is required (RFC 7519 §4.1.1)
+  const tokenIss = (typeof claims.iss === 'string' ? claims.iss : '').replace(/\/$/, '');
   const expectedIss = authority.replace(/\/$/, '');
   if (!tokenIss || tokenIss !== expectedIss) return null;
 
-  // Audience check — we validate using id_token (aud = clientId per OIDC spec).
-  if (claims.aud !== undefined) {
-    const aud = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
-    if (!aud.includes(clientId)) return null;
-  }
+  // Audience check — required, and must name this app (id_token: aud = clientId per OIDC).
+  const aud = Array.isArray(claims.aud) ? claims.aud : typeof claims.aud === 'string' ? [claims.aud] : [];
+  if (!clientId || !aud.includes(clientId)) return null;
 
-  // Fetch JWKS via discovery — validate authority and jwks_uri to prevent SSRF
-  const base = authority.replace(/\/$/, '');
+  if (typeof claims.sub !== 'string' || !claims.sub) return null;
+
+  let keys: JwkKey[];
   try {
-    assertSafeUrl(base);
+    keys = await loadJwks(authority, false);
   } catch {
     return null;
   }
-  const discoveryRes = await fetch(`${base}/.well-known/openid-configuration`);
-  if (!discoveryRes.ok) return null;
-  const oidcConfig = (await discoveryRes.json()) as OidcConfig;
-
-  try {
-    assertSafeUrl(oidcConfig.jwks_uri);
-  } catch {
-    return null;
+  const pick = (list: JwkKey[]) =>
+    header.kid ? list.find((k) => k.kid === header.kid) : list.find((k) => !k.use || k.use === 'sig');
+  let signingKey = pick(keys);
+  if (!signingKey && header.kid) {
+    // Unknown key id: the provider may have rotated its keys. Refresh once (rate limited).
+    try {
+      signingKey = pick(await loadJwks(authority, true));
+    } catch {
+      return null;
+    }
   }
-  const jwksRes = await fetch(oidcConfig.jwks_uri);
-  if (!jwksRes.ok) return null;
-  const jwks = (await jwksRes.json()) as { keys: JwkKey[] };
-
-  const signingKey = header.kid
-    ? jwks.keys.find((k) => k.kid === header.kid)
-    : jwks.keys.find((k) => !k.use || k.use === 'sig');
   if (!signingKey) return null;
 
   const alg = header.alg;
@@ -196,7 +393,7 @@ async function verifyJwt(token: string, authority: string, clientId: string): Pr
   try {
     if (alg.startsWith('RS')) {
       valid = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', cryptoKey, signature, signatureInput);
-    } else if (alg.startsWith('ES')) {
+    } else {
       const hash = alg === 'ES256' ? 'SHA-256' : 'SHA-384';
       valid = await crypto.subtle.verify({ name: 'ECDSA', hash }, cryptoKey, signature, signatureInput);
     }
@@ -204,7 +401,7 @@ async function verifyJwt(token: string, authority: string, clientId: string): Pr
     return null;
   }
 
-  return valid ? (claims.sub ?? '') : null;
+  return valid ? claims.sub : null;
 }
 
 /**
@@ -250,10 +447,18 @@ export async function authGuard(request: Request, env: Env): Promise<Response | 
   let settings: AppSettings;
   try {
     const raw = await env.RESUME_KV.get('settings');
-    if (!raw) return null; // no settings yet — allow (initial setup)
+    if (!raw) {
+      // No settings at all. That is a brand-new install: leave it open so the administrator can
+      // set it up. An instance that already has content must never fall back to "open" just
+      // because its settings went missing, so it refuses everyone instead.
+      const deployed = await env.RESUME_KV.get('public:config');
+      return deployed === null ? null : err('Service is not configured', 503);
+    }
     settings = JSON.parse(raw) as AppSettings;
   } catch {
-    return null; // can't parse settings — allow (initial setup / misconfiguration)
+    // Storage hiccup or corrupt settings: fail CLOSED. Treating this as "auth disabled" would
+    // let anyone read and overwrite the resume and the settings for as long as it lasts.
+    return err('Service temporarily unavailable', 503);
   }
 
   if (!settings.auth?.enabled) return null;

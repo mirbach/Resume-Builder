@@ -1,15 +1,12 @@
-import { type Env, err, authGuard, arrayBufferToBase64 } from '../../_shared/helpers';
+import {
+  type Env, err, authGuard, arrayBufferToBase64, rateLimit, errorResponse, HttpError, json,
+  IMAGE_MIME_TO_EXT, sniffImageType,
+} from '../../_shared/helpers';
 
 // SVG excluded: can contain embedded scripts (stored XSS). (A03)
-const ALLOWED_MIME = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
 const MAX_SIZE = 5 * 1024 * 1024; // 5 MB
-
-const MIME_TO_EXT: Record<string, string> = {
-  'image/jpeg': '.jpg',
-  'image/png': '.png',
-  'image/gif': '.gif',
-  'image/webp': '.webp',
-};
+const MAX_REQUEST_SIZE = MAX_SIZE + 64 * 1024; // the file plus multipart framing
+const MAX_CLIENT_LOGOS = 100; // per user: stops one account filling the storage
 
 const KNOWN_EXTS = ['.jpg', '.jpeg', '.png', '.gif', '.webp'];
 
@@ -26,56 +23,45 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
     return err('Upload type must be "photo", "logo" or "client"', 400);
   }
 
+  const limited = await rateLimit(env, request, 'upload', guard?.userId, 60, 3600);
+  if (limited) return limited;
+
   try {
+    if (Number(request.headers.get('Content-Length') ?? 0) > MAX_REQUEST_SIZE) {
+      throw new HttpError(413, 'File too large (max 5 MB)');
+    }
     const formData = await request.formData();
     const file = formData.get('file') as File | null;
 
-    if (!file) return err('No file uploaded', 400);
-    if (!ALLOWED_MIME.includes(file.type)) return err('Invalid file type', 400);
-
-    const ext = MIME_TO_EXT[file.type] ?? '.jpg';
+    if (!file || typeof file === 'string') return err('No file uploaded', 400);
 
     const buffer = await file.arrayBuffer();
     if (buffer.byteLength > MAX_SIZE) return err('File too large (max 5 MB)', 400);
 
+    // Decide the type from the bytes, not from what the browser claims.
+    const mime = sniffImageType(new Uint8Array(buffer, 0, Math.min(buffer.byteLength, 16)));
+    if (!mime || !(mime in IMAGE_MIME_TO_EXT)) return err('Invalid file type', 400);
+    const ext = IMAGE_MIME_TO_EXT[mime];
+
     const filename = type === 'client' ? `client-${crypto.randomUUID()}${ext}` : `${type}${ext}`;
+    const scope = guard ? `upload:${guard.userId}:` : 'upload:';
 
-    if (guard) {
-      // Delete any previous upload for this type (different extension) for this user
-      if (type !== 'client') {
-        for (const e of KNOWN_EXTS) {
-          await env.RESUME_KV.delete(`upload:${guard.userId}:${type}${e}`);
-        }
-      }
-
-      const base64 = arrayBufferToBase64(buffer);
-      const dataUrl = `data:${file.type};base64,${base64}`;
-      await env.RESUME_KV.put(`upload:${guard.userId}:${filename}`, dataUrl);
-
-      const path = `/api/uploads/${guard.userId}/${filename}`;
-      return new Response(JSON.stringify({ success: true, data: { path, filename } }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      });
+    if (type === 'client') {
+      const existing = await env.RESUME_KV.list({ prefix: `${scope}client-`, limit: MAX_CLIENT_LOGOS + 1 });
+      if (existing.keys.length >= MAX_CLIENT_LOGOS) return err('Too many client logos; remove some first', 400);
     } else {
-      // Auth disabled — legacy single-user mode
-      if (type !== 'client') {
-        for (const e of KNOWN_EXTS) {
-          await env.RESUME_KV.delete(`upload:${type}${e}`);
-        }
+      // Delete any previous upload for this type (different extension)
+      for (const e of KNOWN_EXTS) {
+        await env.RESUME_KV.delete(`${scope}${type}${e}`);
       }
-
-      const base64 = arrayBufferToBase64(buffer);
-      const dataUrl = `data:${file.type};base64,${base64}`;
-      await env.RESUME_KV.put(`upload:${filename}`, dataUrl);
-
-      const path = `/api/uploads/${filename}`;
-      return new Response(JSON.stringify({ success: true, data: { path, filename } }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      });
     }
-  } catch {
-    return err('Upload failed');
+
+    const dataUrl = `data:${mime};base64,${arrayBufferToBase64(buffer)}`;
+    await env.RESUME_KV.put(`${scope}${filename}`, dataUrl);
+
+    const path = guard ? `/api/uploads/${guard.userId}/${filename}` : `/api/uploads/${filename}`;
+    return json({ success: true, data: { path, filename } });
+  } catch (e) {
+    return errorResponse(e, 'Upload failed');
   }
 };

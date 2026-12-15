@@ -1,11 +1,12 @@
 import { Router, Request, Response } from 'express';
 import multer from 'multer';
-import path from 'path';
 import { randomUUID } from 'crypto';
 import { subToUserId } from '../lib/storage.js';
 import { getProvider, ensureUserData } from '../lib/get-provider.js';
+import { sniffImageType } from '../lib/image.js';
 
-const ALLOWED_EXTS = ['.jpg', '.jpeg', '.png', '.gif', '.webp'];
+const MAX_CLIENT_LOGOS = 100; // per user: stops one account filling the storage
+
 const ALLOWED_MIMES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
 
 // Always use memory storage — the active provider handles persistence
@@ -36,11 +37,14 @@ router.post('/:type', upload.single('file'), async (req: Request, res: Response)
     return;
   }
 
-  const ext = path.extname(req.file.originalname).toLowerCase();
-  if (!ALLOWED_EXTS.includes(ext)) {
-    res.status(400).json({ success: false, error: 'Invalid file extension' });
+  // The type comes from the file's own bytes: neither the browser-supplied type nor the file
+  // name decides what gets stored and served.
+  const detected = sniffImageType(req.file.buffer);
+  if (!detected || !ALLOWED_MIMES.includes(detected.mime)) {
+    res.status(400).json({ success: false, error: 'Invalid file type' });
     return;
   }
+  const ext = detected.ext;
 
   try {
     const provider = await getProvider();
@@ -53,6 +57,10 @@ router.post('/:type', upload.single('file'), async (req: Request, res: Response)
 
       // Remove any previously uploaded file with the same base name
       const existing = await provider.listBinaryKeys(prefix);
+      if (type === 'client' && existing.filter((k) => k.startsWith('client-')).length >= MAX_CLIENT_LOGOS) {
+        res.status(400).json({ success: false, error: 'Too many client logos; remove some first' });
+        return;
+      }
       for (const k of existing) {
         if (type !== 'client' && k.startsWith(`${type}.`)) {
           await provider.deleteBinary(`${prefix}${k}`).catch(() => undefined);
@@ -60,12 +68,16 @@ router.post('/:type', upload.single('file'), async (req: Request, res: Response)
       }
 
       const key = `${prefix}${filename}`;
-      await provider.writeBinary(key, req.file.buffer, req.file.mimetype);
+      await provider.writeBinary(key, req.file.buffer, detected.mime);
 
       res.json({ success: true, data: { path: `/api/uploads/${userId}/${filename}`, filename } });
     } else {
       const prefix = 'uploads/';
       const existing = await provider.listBinaryKeys(prefix);
+      if (type === 'client' && existing.filter((k) => k.startsWith('client-')).length >= MAX_CLIENT_LOGOS) {
+        res.status(400).json({ success: false, error: 'Too many client logos; remove some first' });
+        return;
+      }
       for (const k of existing) {
         if (type !== 'client' && k.startsWith(`${type}.`)) {
           await provider.deleteBinary(`${prefix}${k}`).catch(() => undefined);
@@ -73,7 +85,7 @@ router.post('/:type', upload.single('file'), async (req: Request, res: Response)
       }
 
       const key = `${prefix}${filename}`;
-      await provider.writeBinary(key, req.file.buffer, req.file.mimetype);
+      await provider.writeBinary(key, req.file.buffer, detected.mime);
 
       res.json({ success: true, data: { path: `/api/uploads/${filename}`, filename } });
     }

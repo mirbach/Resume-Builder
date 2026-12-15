@@ -15,7 +15,7 @@ export function getDataPath(...segments: string[]): string {
 export async function readJson<T>(filePath: string): Promise<T> {
   const fullPath = path.resolve(DATA_DIR, filePath);
   // Prevent path traversal
-  if (!fullPath.startsWith(DATA_DIR)) {
+  if (fullPath !== DATA_DIR && !fullPath.startsWith(DATA_DIR + path.sep)) {
     throw new Error('Invalid file path');
   }
   const content = await readFile(fullPath, 'utf-8');
@@ -24,7 +24,7 @@ export async function readJson<T>(filePath: string): Promise<T> {
 
 export async function writeJson<T>(filePath: string, data: T): Promise<void> {
   const fullPath = path.resolve(DATA_DIR, filePath);
-  if (!fullPath.startsWith(DATA_DIR)) {
+  if (fullPath !== DATA_DIR && !fullPath.startsWith(DATA_DIR + path.sep)) {
     throw new Error('Invalid file path');
   }
   await writeFile(fullPath, JSON.stringify(data, null, 2), 'utf-8');
@@ -32,7 +32,7 @@ export async function writeJson<T>(filePath: string, data: T): Promise<void> {
 
 export async function listJsonFiles(dirPath: string): Promise<string[]> {
   const fullPath = path.resolve(DATA_DIR, dirPath);
-  if (!fullPath.startsWith(DATA_DIR)) {
+  if (fullPath !== DATA_DIR && !fullPath.startsWith(DATA_DIR + path.sep)) {
     throw new Error('Invalid directory path');
   }
   if (!existsSync(fullPath)) return [];
@@ -42,7 +42,7 @@ export async function listJsonFiles(dirPath: string): Promise<string[]> {
 
 export async function deleteFile(filePath: string): Promise<void> {
   const fullPath = path.resolve(DATA_DIR, filePath);
-  if (!fullPath.startsWith(DATA_DIR)) {
+  if (fullPath !== DATA_DIR && !fullPath.startsWith(DATA_DIR + path.sep)) {
     throw new Error('Invalid file path');
   }
   await unlink(fullPath);
@@ -50,7 +50,7 @@ export async function deleteFile(filePath: string): Promise<void> {
 
 export function fileExists(filePath: string): boolean {
   const fullPath = path.resolve(DATA_DIR, filePath);
-  if (!fullPath.startsWith(DATA_DIR)) return false;
+  if (fullPath !== DATA_DIR && !fullPath.startsWith(DATA_DIR + path.sep)) return false;
   return existsSync(fullPath);
 }
 
@@ -73,7 +73,7 @@ export function subToUserId(sub: string): string {
 export function getUserDataPath(sub: string, ...segments: string[]): string {
   const userId = subToUserId(sub);
   const fullPath = path.join(DATA_DIR, 'users', userId, ...segments);
-  if (!fullPath.startsWith(DATA_DIR)) throw new Error('Invalid user path');
+  if (fullPath !== DATA_DIR && !fullPath.startsWith(DATA_DIR + path.sep)) throw new Error('Invalid user path');
   return fullPath;
 }
 

@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { createRemoteJWKSet, jwtVerify, errors as joseErrors } from 'jose';
 import { readJson } from '../lib/storage.js';
+import { assertSafeUrl } from '../lib/ssrf.js';
 import type { AppSettings } from '../types.js';
 
 // Cache JWKS fetchers keyed by JWKS URI so we don't re-fetch on every request.
@@ -14,58 +15,52 @@ function getJwks(jwksUri: string) {
   return jwksCache.get(jwksUri)!;
 }
 
-// Private/loopback IP ranges that must not be contacted via SSRF (A10)
-const PRIVATE_IP_RE =
-  /^(localhost|127\.|0\.|10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|::1|fc00:|fe80:)/i;
+const FETCH_TIMEOUT_MS = 5000;
+const SUPPORTED_ALGS = ['RS256', 'RS384', 'RS512', 'ES256', 'ES384'];
 
-/**
- * Validate that an OIDC authority URL is safe to fetch (A10: SSRF prevention).
- * Rejects non-HTTPS URLs and private / loopback addresses.
- */
-function assertSafeAuthority(authority: string): void {
-  let parsed: URL;
-  try {
-    parsed = new URL(authority);
-  } catch {
-    throw new Error('Invalid authority URL');
-  }
-  if (parsed.protocol !== 'https:') {
-    throw new Error('Authority must use HTTPS');
-  }
-  if (PRIVATE_IP_RE.test(parsed.hostname)) {
-    throw new Error('Authority must not point to a private or loopback address');
-  }
+async function fetchJson(url: string): Promise<unknown> {
+  assertSafeUrl(url); // A10: https, public hosts only
+  const res = await fetch(url, {
+    redirect: 'error', // a redirect could lead somewhere assertSafeUrl never saw
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    headers: { Accept: 'application/json' },
+  });
+  if (!res.ok) throw new Error(`Unexpected HTTP ${res.status}`);
+  return res.json();
 }
 
 /**
- * Resolve the JWKS URI from the OIDC authority.
- * Tries the standard /.well-known/openid-configuration discovery endpoint first,
- * falls back to appending /keys (Entra ID v2 shortcut).
+ * Resolve the JWKS URI from the OIDC authority via the discovery document, which must belong to
+ * that authority (OIDC Discovery §4.3).
  */
 async function resolveJwksUri(authority: string): Promise<string> {
-  assertSafeAuthority(authority);
   const base = authority.replace(/\/$/, '');
-  const discoveryUrl = `${base}/.well-known/openid-configuration`;
-
-  const res = await fetch(discoveryUrl);
-  if (res.ok) {
-    const config = await res.json() as { jwks_uri?: string };
-    if (typeof config.jwks_uri === 'string') {
-      // Validate the returned JWKS URI as well (A10: open-redirect via discovery doc)
-      assertSafeAuthority(config.jwks_uri);
-      return config.jwks_uri;
-    }
+  const config = (await fetchJson(`${base}/.well-known/openid-configuration`)) as { issuer?: unknown; jwks_uri?: unknown };
+  if (typeof config.jwks_uri !== 'string' || typeof config.issuer !== 'string') {
+    throw new Error('Bad discovery document');
   }
-
-  // Fallback — used by some providers that don't serve discovery docs
-  return `${base}/keys`;
+  if (config.issuer.replace(/\/$/, '') !== base) throw new Error('Issuer mismatch in discovery document');
+  assertSafeUrl(config.jwks_uri);
+  return config.jwks_uri;
 }
 
 export async function authMiddleware(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    const settings = await readJson<AppSettings>('settings.json').catch(() => null);
+    let settings: AppSettings | null;
+    try {
+      settings = await readJson<AppSettings>('settings.json');
+    } catch (e) {
+      // No settings file yet: a fresh install, left open so the administrator can set it up.
+      // Anything else (unreadable or corrupt file) must NOT switch authentication off.
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
+        console.error('[auth] Cannot read settings:', e);
+        res.status(503).json({ success: false, error: 'Service temporarily unavailable' });
+        return;
+      }
+      settings = null;
+    }
 
-    // If settings missing or auth disabled, allow through
+    // Settings missing or auth disabled: allow through
     if (!settings?.auth?.enabled) {
       next();
       return;
@@ -84,20 +79,19 @@ export async function authMiddleware(req: Request, res: Response, next: NextFunc
     }
 
     const { authority, clientId } = settings.auth;
-    if (!authority) {
-      res.status(500).json({ success: false, error: 'Auth is enabled but authority is not configured' });
+    if (!authority || !clientId) {
+      res.status(500).json({ success: false, error: 'Auth is enabled but authority or client id is not configured' });
       return;
     }
 
-    // assertSafeAuthority is called inside resolveJwksUri — this will throw
-    // with a plain Error for invalid authority, which is caught below.
     const jwksUri = await resolveJwksUri(authority);
     const JWKS = getJwks(jwksUri);
 
     const { payload } = await jwtVerify(token, JWKS, {
       issuer: authority.replace(/\/$/, ''),
-      // Validate audience only when clientId is set (some providers omit it)
-      ...(clientId ? { audience: clientId } : {}),
+      audience: clientId, // required: a token for another application must not be accepted
+      algorithms: SUPPORTED_ALGS,
+      requiredClaims: ['exp', 'sub'], // a token that never expires is not acceptable
     });
 
     const { adminRoleClaim, adminRoleValue } = settings.auth;

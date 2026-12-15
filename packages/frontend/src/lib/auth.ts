@@ -33,7 +33,19 @@ async function discoverEndpoints(authority: string): Promise<OidcDiscovery> {
   const base = authority.replace(/\/$/, '');
   const res = await fetch(`${base}/.well-known/openid-configuration`);
   if (!res.ok) throw new Error('Failed to fetch OIDC discovery document');
-  return res.json() as Promise<OidcDiscovery>;
+  const doc = (await res.json()) as OidcDiscovery & { issuer?: string };
+
+  // OIDC Discovery §4.3: the issuer must be the URL the document was fetched from.
+  if (typeof doc.issuer !== 'string' || doc.issuer.replace(/\/$/, '') !== base) {
+    throw new Error('OIDC discovery document does not match the configured authority');
+  }
+  // The authorization code and the user are sent to these: nothing but https.
+  for (const endpoint of [doc.authorization_endpoint, doc.token_endpoint, doc.end_session_endpoint]) {
+    if (endpoint !== undefined && !/^https:\/\//i.test(endpoint)) {
+      throw new Error('OIDC discovery document contains a non-HTTPS endpoint');
+    }
+  }
+  return doc;
 }
 
 // ---- Auth flow ----

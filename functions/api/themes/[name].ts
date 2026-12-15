@@ -1,4 +1,8 @@
-import { type Env, ok, err, authGuard, sanitizeFilename, DEFAULT_THEME } from '../../_shared/helpers';
+import {
+  type Env, ok, err, authGuard, sanitizeFilename, readJsonBody, isPlainObject, errorResponse, rateLimit, DEFAULT_THEME,
+} from '../../_shared/helpers';
+
+const MAX_THEME_BYTES = 256 * 1024;
 
 // GET /api/themes/:name — checks user's theme first, then falls back to global
 export const onRequestGet: PagesFunction<Env> = async ({ request, env, params }) => {
@@ -40,7 +44,14 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env, params })
   const name = sanitizeFilename(raw_name);
 
   try {
-    const theme = await request.json();
+    const limited = await rateLimit(env, request, 'theme-write', guard?.userId, 120, 3600);
+    if (limited) return limited;
+
+    const theme = await readJsonBody(request, MAX_THEME_BYTES);
+    if (!isPlainObject(theme) || typeof theme.name !== 'string' || theme.name.length > 100) {
+      return err('Invalid theme', 400);
+    }
+    if (!name) return err('Invalid theme name', 400);
     let key: string;
     if (!guard) {
       // Auth disabled — single-user mode
@@ -55,8 +66,8 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env, params })
     }
     await env.RESUME_KV.put(key, JSON.stringify(theme));
     return ok(theme);
-  } catch {
-    return err('Failed to update theme');
+  } catch (e) {
+    return errorResponse(e, 'Failed to update theme');
   }
 };
 

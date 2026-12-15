@@ -1,3 +1,4 @@
+import { safeHref } from '../../lib/url';
 import type { ResolvedProduct, ResumeTheme, Language } from '../../lib/types';
 import { getSectionLabel } from '../../lib/sectionLabels';
 
@@ -29,9 +30,9 @@ export default function Products({ data, theme, lang }: Props) {
               <h3 className="font-semibold text-sm" style={{ color: theme.colors.heading }}>
                 {prod.name}
               </h3>
-              {prod.link && (
+              {safeHref(prod.link) && (
                 <a
-                  href={prod.link}
+                  href={safeHref(prod.link)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="text-xs"

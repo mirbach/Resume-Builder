@@ -1,4 +1,6 @@
-import { type Env, ok, err, authGuard } from '../../_shared/helpers';
+import { type Env, ok, err, authGuard, readJsonBody, isPlainObject, errorResponse, rateLimit } from '../../_shared/helpers';
+
+const MODEL_RE = /^[A-Za-z0-9._:/-]{1,100}$/;
 
 const DEFAULT_MODELS: Record<string, string> = {
   openai: 'gpt-4o-mini',
@@ -36,10 +38,19 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const guard = await authGuard(request, env);
   if (guard instanceof Response) return guard;
 
+  // Every review spends the administrator's AI quota: cap what one account can use.
+  const limited = await rateLimit(env, request, 'ai-review', guard?.userId, 30, 3600);
+  if (limited) return limited;
+
   try {
-    const { challenge, action, result, lang = 'en' } = await request.json() as {
-      challenge?: string; action?: string; result?: string; lang?: string;
+    const body = await readJsonBody(request, 16 * 1024);
+    if (!isPlainObject(body)) return err('Invalid request', 400);
+    const { challenge, action, result, lang = 'en' } = body as {
+      challenge?: unknown; action?: unknown; result?: unknown; lang?: unknown;
     };
+    for (const field of [challenge, action, result]) {
+      if (field !== undefined && field !== null && typeof field !== 'string') return err('CAR fields must be text.', 400);
+    }
 
     // Validate lang enum at runtime (A03)
     if (lang !== 'en' && lang !== 'de') {
@@ -47,11 +58,14 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     }
     // Limit field sizes to prevent API key exhaustion (A04)
     const MAX_FIELD = 2_000;
-    if ((challenge?.length ?? 0) > MAX_FIELD || (action?.length ?? 0) > MAX_FIELD || (result?.length ?? 0) > MAX_FIELD) {
+    const challengeText = (challenge as string | undefined | null) ?? '';
+    const actionText = (action as string | undefined | null) ?? '';
+    const resultText = (result as string | undefined | null) ?? '';
+    if (challengeText.length > MAX_FIELD || actionText.length > MAX_FIELD || resultText.length > MAX_FIELD) {
       return err('Each CAR field must not exceed 2,000 characters.', 400);
     }
 
-    if (!challenge?.trim() && !action?.trim() && !result?.trim()) {
+    if (!challengeText.trim() && !actionText.trim() && !resultText.trim()) {
       return err('At least one CAR field must have content.', 400);
     }
 
@@ -65,21 +79,25 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
     const provider = ai.provider ?? 'openai';
     const model = (ai.model?.trim() || DEFAULT_MODELS[provider as string]) as string;
+    // The model name ends up in a URL path (Google): only plain model-name characters.
+    if (!model || !MODEL_RE.test(model)) return err('AI model name is invalid. Check Settings → AI Assistant.', 400);
     const apiKey = ai.apiKey.trim();
 
     const userMessage = `Review this CAR achievement (language: ${lang.toUpperCase()}):
 
-Challenge: ${challenge || '(empty)'}
-Action: ${action || '(empty)'}
-Result: ${result || '(empty)'}`;
+Challenge: ${challengeText || '(empty)'}
+Action: ${actionText || '(empty)'}
+Result: ${resultText || '(empty)'}`;
 
     let rawJson = '';
 
     if (provider === 'google') {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+      // The key goes in a header: a key in the URL would be written to access logs.
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
       const res = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(30_000),
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
         body: JSON.stringify({
           system_instruction: { parts: [{ text: CAR_SYSTEM_PROMPT }] },
           contents: [{ parts: [{ text: userMessage }] }],
@@ -97,6 +115,7 @@ Result: ${result || '(empty)'}`;
       const baseUrl = provider === 'grok' ? 'https://api.x.ai/v1' : 'https://api.openai.com/v1';
       const res = await fetch(`${baseUrl}/chat/completions`, {
         method: 'POST',
+        signal: AbortSignal.timeout(30_000),
         headers: {
           Authorization: `Bearer ${apiKey}`,
           'Content-Type': 'application/json',
@@ -122,6 +141,7 @@ Result: ${result || '(empty)'}`;
     const parsed = JSON.parse(rawJson);
     return ok(parsed);
   } catch (e) {
+    if (e instanceof Error && 'status' in e) return errorResponse(e, 'AI review failed.');
     console.error('[ai] Review error:', e);
     return err('AI review failed. Check server logs for details.');
   }

@@ -1,12 +1,18 @@
-import { type Env, ok, err, authGuard } from '../_shared/helpers';
+import { type Env, ok, err, authGuard, readJsonBody, isPlainObject, errorResponse, rateLimit } from '../_shared/helpers';
 
 // POST /api/translate
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const guard = await authGuard(request, env);
   if (guard instanceof Response) return guard;
 
+  // Translation spends the administrator's DeepL quota: cap what one account can use.
+  const limited = await rateLimit(env, request, 'translate', guard?.userId, 120, 3600);
+  if (limited) return limited;
+
   try {
-    const { text, from, to } = await request.json() as { text: string; from: string; to: string };
+    const body = await readJsonBody(request, 32 * 1024);
+    if (!isPlainObject(body)) return err('Invalid request', 400);
+    const { text, from, to } = body as { text: string; from: string; to: string };
 
     if (!text || !from || !to) {
       return err('Missing required fields: text, from, to', 400);
@@ -38,6 +44,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
         source_lang: from.toUpperCase(),
         target_lang: to.toUpperCase(),
       }),
+      signal: AbortSignal.timeout(20_000),
     });
 
     if (!response.ok) {
@@ -51,7 +58,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     const translated = data.translations[0]?.text ?? '';
 
     return ok(translated);
-  } catch {
-    return err('Translation request failed');
+  } catch (e) {
+    return errorResponse(e, 'Translation request failed');
   }
 };

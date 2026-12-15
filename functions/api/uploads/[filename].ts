@@ -1,14 +1,6 @@
-import { type Env, err } from '../../_shared/helpers';
+import { type Env, err, serveImage } from '../../_shared/helpers';
 
-const MIME_FROM_EXT: Record<string, string> = {
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  png: 'image/png',
-  gif: 'image/gif',
-  webp: 'image/webp',
-};
-
-// GET /api/uploads/:filename
+// GET /api/uploads/:filename — legacy single-user mode only (auth disabled)
 export const onRequestGet: PagesFunction<Env> = async ({ env, params }) => {
   const raw = Array.isArray(params.filename) ? params.filename[0] : params.filename;
   // Only allow safe filename characters
@@ -18,25 +10,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ env, params }) => {
   try {
     const dataUrl = await env.RESUME_KV.get(`upload:${filename}`);
     if (!dataUrl) return err('Not found', 404);
-
-    // Parse data URL: data:<mime>;base64,<data>
-    const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
-    if (!match) return err('Corrupt upload data', 500);
-
-    const [, mime, b64] = match;
-    const binary = atob(b64);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) {
-      bytes[i] = binary.charCodeAt(i);
-    }
-
-    return new Response(bytes, {
-      headers: {
-        'Content-Type': mime,
-        'Content-Disposition': `inline; filename="${filename}"`,
-        'Cache-Control': 'public, max-age=31536000, immutable',
-      },
-    });
+    // Fixed names (photo, logo) get replaced; unique client names never change.
+    return serveImage(dataUrl, filename, filename.startsWith('client-') ? 'public, max-age=31536000, immutable' : 'public, max-age=300');
   } catch {
     return err('Failed to serve file');
   }

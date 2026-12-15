@@ -1,10 +1,31 @@
-# Nobody may frame the editor or the API. Only the About page may be embedded,
-# and only by the Sovereign Cyber website.
+# Security headers for every response (static pages and the /api functions).
+#
+# Content-Security-Policy
+#   script-src 'self'         no inline script, no third-party script: the main defence against XSS.
+#                             'wasm-unsafe-eval' lets the PDF export's layout engine (WebAssembly) compile;
+#                             it does not allow eval() or new Function(). The one extra host is Cloudflare's
+#                             analytics beacon.
+#   style-src 'self'          stylesheets only from this site; style-src-attr allows the style="" attributes
+#                             React sets from theme colors.
+#   img-src ... https:        resume photos can be external https URLs; data:/blob: for uploads and previews.
+#   connect-src 'self' https: the sign-in provider is configurable in Settings, so any https host;
+#                             data: because the PDF engine's WebAssembly module is embedded as a data URL.
+#   frame-ancestors 'none'    nobody may frame the editor or the API.
+# The About page is the one page other sites may embed (see below).
 /*
-  Content-Security-Policy: frame-ancestors 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https: data:; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'none'; frame-ancestors 'none'
   X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
   Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()
+  Cross-Origin-Opener-Policy: same-origin
 
+# The /api responses are produced by Pages Functions, which `_headers` does not cover: their
+# security headers are set in functions/api/_middleware.ts.
+
+# Only the About page may be embedded, and only by the Sovereign Cyber website.
+# (frame-ancestors replaces X-Frame-Options in every current browser.)
 /about
   ! Content-Security-Policy
-  Content-Security-Policy: frame-ancestors 'self' https://sovereigncyber.us https://www.sovereigncyber.us
+  ! X-Frame-Options
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https: data:; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'none'; frame-ancestors 'self' https://sovereigncyber.us https://www.sovereigncyber.us
