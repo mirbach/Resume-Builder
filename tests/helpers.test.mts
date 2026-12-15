@@ -58,9 +58,16 @@ const goodClaims = () => ({ iss: AUTHORITY, aud: CLIENT_ID, sub: 'user-1', exp: 
 
 let discoveryIssuer = AUTHORITY;
 let fetchCalls = 0;
-globalThis.fetch = (async (input: RequestInfo | URL) => {
+let discoveryRedirects = false;
+globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   fetchCalls++;
+  // Cloudflare Workers reject redirect: 'error' unless a compatibility flag is set, which
+  // production does not set. Mirror that so such a call cannot slip through the tests again.
+  if (init?.redirect === 'error') {
+    throw new TypeError('Invalid redirect value. Use "follow" or "manual". To use "error", enable the fetch_redirect_error compatibility flag.');
+  }
   const url = String(input);
+  if (discoveryRedirects) return new Response(null, { status: 302, headers: { Location: 'http://169.254.169.254/' } });
   if (url.endsWith('/.well-known/openid-configuration')) {
     return Response.json({ issuer: discoveryIssuer, jwks_uri: `${AUTHORITY}/keys` });
   }
@@ -176,6 +183,21 @@ test('token: a discovery document for a different issuer is not trusted', async 
     assert.equal(status(await authGuard(req(token), env(kv))), 401);
   } finally {
     discoveryIssuer = AUTHORITY;
+  }
+});
+
+test('token: a redirect from the identity provider is refused, not followed', async () => {
+  const kv = new FakeKV();
+  await kv.put('settings', authSettings);
+  discoveryRedirects = true;
+  try {
+    // A fresh authority string so nothing cached from earlier tests is used.
+    const settings = JSON.stringify({ auth: { enabled: true, authority: 'https://redirecting.example', clientId: CLIENT_ID } });
+    await kv.put('settings', settings);
+    const token = await makeToken({ ...goodClaims(), iss: 'https://redirecting.example' });
+    assert.equal(status(await authGuard(req(token), env(kv))), 401);
+  } finally {
+    discoveryRedirects = false;
   }
 });
 
