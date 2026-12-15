@@ -81,6 +81,9 @@ class Browser {
     for (const line of res.headers.getSetCookie()) {
       const [pair, ...attrs] = line.split(';').map((s) => s.trim());
       const [name, value] = [pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1)];
+      // What a real browser does: it silently drops cookies that break their prefix rules.
+      if (name.startsWith('__Host-') && (!attrs.includes('Path=/') || !attrs.includes('Secure') || attrs.some((a) => /^domain=/i.test(a)))) continue;
+      if (name.startsWith('__Secure-') && !attrs.includes('Secure')) continue;
       if (attrs.some((a) => a.toLowerCase() === 'max-age=0') || value === '') this.jar.delete(name);
       else {
         this.jar.set(name, value);

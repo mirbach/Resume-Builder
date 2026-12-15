@@ -62,9 +62,15 @@ function getCookie(request: Request, name: string): string | null {
   return null;
 }
 
-/** `__Host-` pins a cookie to this exact host and forbids a Domain attribute; it needs https. */
+/**
+ * Cookie names. On https they carry a prefix browsers enforce: `__Host-` pins a cookie to this exact
+ * host and REQUIRES Path=/ (a `__Host-` cookie with any other path is silently dropped), `__Secure-`
+ * only requires the Secure flag. The session cookie lives on `/`; the short-lived sign-in flow
+ * cookie is limited to `/api/auth`, so it must use `__Secure-`.
+ */
 function cookieName(request: Request, base: string): string {
-  return new URL(request.url).protocol === 'https:' ? `__Host-${base}` : base;
+  if (new URL(request.url).protocol !== 'https:') return base;
+  return base === 'rb_session' ? `__Host-${base}` : `__Secure-${base}`;
 }
 
 function cookieHeader(request: Request, base: string, value: string, maxAge: number, path = '/'): string {
