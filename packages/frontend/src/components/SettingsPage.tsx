@@ -7,6 +7,8 @@ import { Save, Loader2, ArrowLeft, CheckCircle } from 'lucide-react';
 interface Props {
   onClose: () => void;
   isAdmin?: boolean;
+  uiStyle: 'sovereign' | 'classic';
+  onUiStyleChange: (style: 'sovereign' | 'classic') => void;
 }
 
 const AI_PROVIDERS: { value: AiProvider; label: string; defaultModel: string; keyPlaceholder: string; docsUrl: string }[] = [
@@ -22,7 +24,7 @@ const PROVIDERS: { value: AuthProvider; label: string }[] = [
   { value: 'generic-oidc', label: 'Generic OIDC' },
 ];
 
-export default function SettingsPage({ onClose, isAdmin = true }: Props) {
+export default function SettingsPage({ onClose, isAdmin = true, uiStyle, onUiStyleChange }: Props) {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [keysConfigured, setKeysConfigured] = useState<KeysConfigured>({ deeplApiKey: false, aiApiKey: false, s3SecretKey: false, sharePointClientSecret: false });
   const [saving, setSaving] = useState(false);
@@ -109,6 +111,33 @@ export default function SettingsPage({ onClose, isAdmin = true }: Props) {
           <ArrowLeft size={20} />
         </button>
         <h2 className="text-xl font-bold text-gray-900 dark:text-white">Settings</h2>
+      </div>
+
+      <div className="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-6 space-y-4">
+        <h3 className="text-lg font-semibold text-gray-900 dark:text-white">Appearance</h3>
+        <p className="text-sm text-gray-500 dark:text-gray-400">
+          Style of the editor and the public page. It is stored in this browser and does not change the resume, its themes or the exports.
+        </p>
+        <div className="space-y-2">
+          {([
+            ['sovereign', 'Sovereign', 'The Sovereign Cyber website look: dark charcoal-green with an emerald accent (default).'],
+            ['classic', 'Classic', 'The original blue interface with a light and a dark mode toggle.'],
+          ] as const).map(([value, label, hint]) => (
+            <label key={value} className="flex items-start gap-3 cursor-pointer">
+              <input
+                type="radio"
+                name="ui-style"
+                checked={uiStyle === value}
+                onChange={() => onUiStyleChange(value)}
+                className="mt-1"
+              />
+              <span>
+                <span className="block text-sm font-medium text-gray-900 dark:text-white">{label}</span>
+                <span className="block text-sm text-gray-500 dark:text-gray-400">{hint}</span>
+              </span>
+            </label>
+          ))}
+        </div>
       </div>
 
       <div className="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-6 space-y-4">
