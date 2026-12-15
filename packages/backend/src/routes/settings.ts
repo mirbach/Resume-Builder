@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { readJson, writeJson } from '../lib/storage.js';
 import { invalidateProvider } from '../lib/get-provider.js';
+import { assertSafeUrl } from '../lib/ssrf.js';
 import type { AppSettings } from '../types.js';
 
 const router = Router();
@@ -37,8 +38,11 @@ router.get('/', async (req: Request, res: Response) => {
       sharePointClientSecret: !!settings.storage?.sharepoint?.clientSecret?.trim(),
     };
 
+    // The admin role claim and value are only for administrators.
+    const { adminRoleClaim: _claim, adminRoleValue: _value, ...publicAuth } = settings.auth ?? DEFAULTS.auth;
     const safe: AppSettings = {
       ...settings,
+      auth: (req.user?.isAdmin || (!req.user && !settings.auth?.enabled)) ? (settings.auth ?? DEFAULTS.auth) : publicAuth,
       translation: { deeplApiKey: '' },
       ai: { ...settings.ai, apiKey: '' },
       storage: {
@@ -67,6 +71,24 @@ router.put('/', async (req: Request, res: Response) => {
 
   try {
     const incoming = req.body as AppSettings;
+    if (!incoming || typeof incoming !== 'object' || !incoming.auth || typeof incoming.auth !== 'object') {
+      res.status(400).json({ success: false, error: 'Invalid settings' });
+      return;
+    }
+    const { authority, clientId, redirectUri, enabled } = incoming.auth;
+    try {
+      if (authority) assertSafeUrl(authority);
+      if (redirectUri) {
+        const u = new URL(redirectUri);
+        const localDev = u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1');
+        if (u.protocol !== 'https:' && !localDev) throw new Error('redirectUri must use HTTPS');
+      }
+      // Turning sign-in on without an authority and client id would lock everybody out.
+      if (enabled && (!authority || !clientId)) throw new Error('Sign-in needs an authority and a client id');
+    } catch (e) {
+      res.status(400).json({ success: false, error: `Invalid auth settings: ${(e as Error).message}` });
+      return;
+    }
     const existing = await readJson<AppSettings>('settings.json').catch(() => DEFAULTS);
 
     const merged: AppSettings = {

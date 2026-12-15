@@ -49,6 +49,8 @@ check:
     - npx tsc --noEmit -p functions
     # Express backend (local development) and the React frontend, including the type-check
     - npm run build
+    # Security tests: sign-in checks, SSRF guard, upload content checks, limits
+    - npm run test:security
 
 # Fails the pipeline when a package that ships to production has a known high or
 # critical vulnerability. Build-only tooling is not part of this check.

@@ -16,6 +16,7 @@ import {
 import type { ResolvedResume, ResumeTheme, ResumeSection, EliteCategory, Language } from '../../lib/types';
 import { getSectionLabel, getCarLabel, getEliteLabel } from '../../lib/sectionLabels';
 import { lightTint } from '../../lib/colorUtils';
+import { safeHref } from '../../lib/url';
 
 // pdfkit only supports TTF/OTF — woff/woff2 cause DataView errors.
 // Map any font name to the nearest built-in PDF font so export always works.
@@ -391,8 +392,8 @@ function SectionCertifications({ resume, styles, lang }: { resume: ResolvedResum
           {index === 0 && <Text style={styles.sectionTitle}>{getSectionLabel('certifications', lang)}</Text>}
           <View style={styles.certRow}>
             <Text>
-              {cert.url ? (
-                <Link src={cert.url} style={styles.certName}>{cert.name}</Link>
+              {safeHref(cert.url) ? (
+                <Link src={safeHref(cert.url) as string} style={styles.certName}>{cert.name}</Link>
               ) : (
                 <Text style={styles.certName}>{cert.name}</Text>
               )}

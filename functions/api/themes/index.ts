@@ -1,4 +1,9 @@
-import { type Env, ok, err, authGuard, sanitizeFilename, DEFAULT_THEME } from '../../_shared/helpers';
+import {
+  type Env, ok, err, authGuard, sanitizeFilename, readJsonBody, isPlainObject, errorResponse, rateLimit, json, DEFAULT_THEME,
+} from '../../_shared/helpers';
+
+const MAX_THEME_BYTES = 256 * 1024;
+const MAX_PERSONAL_THEMES = 50;
 
 // GET /api/themes — returns global (company) themes merged with user's personal themes
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
@@ -14,8 +19,11 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
 
     // List global themes (prefix: 'theme:')
     const globalListed = await env.RESUME_KV.list({ prefix: 'theme:' });
+    // Personal themes live under theme:<userId>:<name>. They are not company themes and must not
+    // show up (name and all) in everybody's list.
+    const globalKeys = globalListed.keys.filter(({ name: key }) => !key.slice('theme:'.length).includes(':'));
     const globalThemes = await Promise.all(
-      globalListed.keys.map(async ({ name: key }) => {
+      globalKeys.map(async ({ name: key }) => {
         const filename = key.replace('theme:', '');
         const raw = await env.RESUME_KV.get(key);
         if (!raw) return null;
@@ -61,7 +69,13 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   if (guard instanceof Response) return guard;
 
   try {
-    const theme = await request.json() as { name: string };
+    const limited = await rateLimit(env, request, 'theme-write', guard?.userId, 120, 3600);
+    if (limited) return limited;
+
+    const theme = await readJsonBody(request, MAX_THEME_BYTES);
+    if (!isPlainObject(theme) || typeof theme.name !== 'string' || theme.name.length > 100) {
+      return err('Invalid theme', 400);
+    }
     const filename = sanitizeFilename(theme.name.toLowerCase().replace(/\s+/g, '-'));
     if (!filename) return err('Invalid theme name', 400);
 
@@ -75,12 +89,16 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       key = `theme:${guard.userId}:${filename}`;
     }
 
+    if (guard && !guard.isAdmin) {
+      const own = await env.RESUME_KV.list({ prefix: `theme:${guard.userId}:`, limit: MAX_PERSONAL_THEMES + 1 });
+      if (own.keys.length >= MAX_PERSONAL_THEMES && !own.keys.some((k) => k.name === key)) {
+        return err('Too many personal themes; delete some first', 400);
+      }
+    }
+
     await env.RESUME_KV.put(key, JSON.stringify(theme));
-    return new Response(JSON.stringify({ success: true, data: theme }), {
-      status: 201,
-      headers: { 'Content-Type': 'application/json' },
-    });
-  } catch {
-    return err('Failed to create theme');
+    return json({ success: true, data: theme }, 201);
+  } catch (e) {
+    return errorResponse(e, 'Failed to create theme');
   }
 };

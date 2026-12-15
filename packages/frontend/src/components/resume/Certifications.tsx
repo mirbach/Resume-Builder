@@ -1,3 +1,4 @@
+import { safeHref } from '../../lib/url';
 import type { ResolvedCertificationEntry, ResumeTheme, Language } from '../../lib/types';
 import { getSectionLabel } from '../../lib/sectionLabels';
 
@@ -26,9 +27,9 @@ export default function Certifications({ data, theme, lang }: Props) {
         {data.map((cert) => (
           <div key={cert.id} className="flex items-baseline justify-between">
             <div className="text-sm">
-              {cert.url ? (
+              {safeHref(cert.url) ? (
                 <a
-                  href={cert.url}
+                  href={safeHref(cert.url)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="font-medium hover:underline"

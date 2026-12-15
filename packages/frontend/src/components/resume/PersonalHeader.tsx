@@ -1,3 +1,4 @@
+import { safeHref } from '../../lib/url';
 import type { ResolvedPersonalInfo, ResumeTheme } from '../../lib/types';
 import { Mail, Phone, MapPin, Briefcase, GitFork, Globe } from 'lucide-react';
 import { useAuthedImageSrc } from '../../lib/useAuthedImageSrc';
@@ -65,7 +66,7 @@ export default function PersonalHeader({ data, theme }: Props) {
             )}
             {data.github && (
               <a
-                href={data.github.startsWith('http') ? data.github : `https://${data.github}`}
+                href={safeHref(data.github)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="flex items-center gap-1 hover:underline"
@@ -76,7 +77,7 @@ export default function PersonalHeader({ data, theme }: Props) {
             )}
             {data.linkedin && (
               <a
-                href={data.linkedin.startsWith('http') ? data.linkedin : `https://${data.linkedin}`}
+                href={safeHref(data.linkedin)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="flex items-center gap-1 hover:underline"
@@ -87,7 +88,7 @@ export default function PersonalHeader({ data, theme }: Props) {
             )}
             {data.website && (
               <a
-                href={data.website.startsWith('http') ? data.website : `https://${data.website}`}
+                href={safeHref(data.website)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="flex items-center gap-1 hover:underline"
@@ -98,7 +99,7 @@ export default function PersonalHeader({ data, theme }: Props) {
             )}
             {theme.companyWebsite && (
               <a
-                href={theme.companyWebsite.startsWith('http') ? theme.companyWebsite : `https://${theme.companyWebsite}`}
+                href={safeHref(theme.companyWebsite)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="flex items-center gap-1 hover:underline"
