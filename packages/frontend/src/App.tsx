@@ -1,4 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import '@fontsource/space-grotesk/500.css';
+import '@fontsource/space-grotesk/600.css';
+import '@fontsource/space-grotesk/700.css';
 import type { ResumeData, ResumeTheme, AppSettings, Language, ResolvedResume } from './lib/types';
 import { getResume, saveResume, getTheme, getThemes, getSettings, getPublicResume, setAuthToken, exportResumeJson, importResumeJson, AuthExpiredError } from './lib/api';
 import { buildAuthUrl, exchangeCodeForToken, getApiToken, storeToken, validateOAuthState, clearToken, buildLogoutUrl, isTokenExpired, getUser } from './lib/auth';
@@ -48,6 +51,9 @@ function ScaledPreview({ resume, theme, lang }: { resume: ResolvedResume; theme:
   );
 }
 
+type UiStyle = 'sovereign' | 'classic';
+const UI_STYLE_KEY = 'uiStyle';
+
 export default function App() {
   const [resumeData, setResumeData] = useState<ResumeData | null>(null);
   const [theme, setTheme] = useState<ResumeTheme | null>(null);
@@ -61,6 +67,9 @@ export default function App() {
   const [showHelp, setShowHelp] = useState(false);
   const [themeListKey, setThemeListKey] = useState(0);
   const [darkMode, setDarkMode] = useState(() => localStorage.getItem('darkMode') === 'true');
+  const [uiStyle, setUiStyle] = useState<UiStyle>(() =>
+    localStorage.getItem(UI_STYLE_KEY) === 'classic' ? 'classic' : 'sovereign',
+  );
   const [mode, setMode] = useState<AppMode>(() => {
     const storedMode = sessionStorage.getItem(APP_MODE_KEY);
     return storedMode === 'editor' ? 'editor' : 'preview';
@@ -326,6 +335,11 @@ export default function App() {
     }
   }
 
+  function changeUiStyle(next: UiStyle) {
+    setUiStyle(next);
+    localStorage.setItem(UI_STYLE_KEY, next);
+  }
+
   function toggleDarkMode() {
     const next = !darkMode;
     setDarkMode(next);
@@ -379,12 +393,14 @@ export default function App() {
   }
 
   const resolved = resolveResume(resumeData, language);
-  const darkClass = darkMode ? ' dark' : '';
+  // The website's look is always dark; the classic style keeps the light/dark toggle.
+  const sovereign = uiStyle === 'sovereign';
+  const darkClass = sovereign ? ' dark ui-sovereign' : darkMode ? ' dark' : '';
 
   // ---- Render: preview mode ----
   if (mode === 'preview') {
     return (
-      <div className={`flex h-screen flex-col bg-gray-200 dark:bg-gray-700${darkClass}`}>
+      <div className={`ui-canvas flex h-screen flex-col bg-gray-200 dark:bg-gray-700${darkClass}`}>
         {/* Minimal top bar */}
         <header className="relative flex items-center justify-between border-b border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-4 py-2 shadow-sm flex-shrink-0">
           <div className="flex items-center gap-2">
@@ -408,13 +424,15 @@ export default function App() {
               <Globe size={14} />
               Web page
             </a>
-            <button
-              aria-label="Toggle dark mode"
-              onClick={toggleDarkMode}
-              className="text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
-            >
-              {darkMode ? <Sun size={16} /> : <Moon size={16} />}
-            </button>
+            {!sovereign && (
+              <button
+                aria-label="Toggle dark mode"
+                onClick={toggleDarkMode}
+                className="text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
+              >
+                {darkMode ? <Sun size={16} /> : <Moon size={16} />}
+              </button>
+            )}
             <button
               aria-label="Edit resume"
               onClick={handleEditClick}
@@ -545,13 +563,15 @@ export default function App() {
             onChange={handleImport}
             title="Import resume JSON file"
           />
-          <button
-            aria-label="Toggle dark mode"
-            onClick={toggleDarkMode}
-            className="text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
-          >
-            {darkMode ? <Sun size={16} /> : <Moon size={16} />}
-          </button>
+          {!sovereign && (
+            <button
+              aria-label="Toggle dark mode"
+              onClick={toggleDarkMode}
+              className="text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
+            >
+              {darkMode ? <Sun size={16} /> : <Moon size={16} />}
+            </button>
+          )}
           <button
             aria-label={showPreview ? 'Hide preview' : 'Show preview'}
             title={showPreview ? 'Hide preview' : 'Show preview'}
@@ -605,7 +625,12 @@ export default function App() {
         </div>
       ) : showSettings ? (
         <div className="flex-1 overflow-y-auto bg-gray-50 dark:bg-gray-900">
-          <SettingsPage onClose={() => setShowSettings(false)} isAdmin={isAdmin} />
+          <SettingsPage
+            onClose={() => setShowSettings(false)}
+            isAdmin={isAdmin}
+            uiStyle={uiStyle}
+            onUiStyleChange={changeUiStyle}
+          />
         </div>
       ) : (
         <>
@@ -615,7 +640,7 @@ export default function App() {
               <ResumeEditor data={resumeData} onChange={handleResumeChange} lang={language} />
             </div>
             {showPreview && (
-              <div className="w-1/2 overflow-y-auto p-4 bg-gray-200 dark:bg-gray-700">
+              <div className="ui-canvas w-1/2 overflow-y-auto p-4 bg-gray-200 dark:bg-gray-700">
                 <ScaledPreview resume={resolved} theme={theme} lang={language} />
               </div>
             )}

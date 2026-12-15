@@ -28,6 +28,90 @@
   background-color: rgb(55 65 81); /* gray-700 — matches textarea background */
 }
 
+/* ---- Sovereign UI style (the website's look; the default) ----
+   Re-points the editor's Tailwind grays and blues at the website's tokens, so every screen
+   picks up the charcoal-green ground and emerald accent without touching component code.
+   Scoped to .ui-sovereign (set on the app shell): the resume itself sets its own colors
+   inline and never uses these palette classes, so previews and exports are unchanged. */
+.ui-sovereign {
+  --color-gray-50: oklch(0.95 0.006 160);
+  --color-gray-100: oklch(0.92 0.007 160);
+  --color-gray-200: oklch(0.86 0.008 160);
+  --color-gray-300: oklch(0.78 0.01 160);
+  --color-gray-400: oklch(0.68 0.012 160);
+  --color-gray-500: oklch(0.55 0.012 160);
+  --color-gray-600: oklch(0.36 0.015 160);
+  --color-gray-700: oklch(0.27 0.015 160);
+  --color-gray-800: oklch(0.21 0.012 160);
+  --color-gray-900: oklch(0.15 0.01 160);
+  --color-gray-950: oklch(0.12 0.01 160);
+
+  --color-blue-50: oklch(0.96 0.03 155);
+  --color-blue-100: oklch(0.92 0.05 155);
+  --color-blue-200: oklch(0.86 0.08 155);
+  --color-blue-300: oklch(0.8 0.11 155);
+  --color-blue-400: oklch(0.78 0.12 155);
+  --color-blue-500: oklch(0.72 0.13 155);
+  --color-blue-600: oklch(0.52 0.11 155);
+  --color-blue-700: oklch(0.45 0.1 155);
+  --color-blue-800: oklch(0.38 0.08 155);
+  --color-blue-900: oklch(0.3 0.06 155);
+  --color-blue-950: oklch(0.22 0.04 155);
+
+  /* Success states and the export buttons use the same emerald as the accent. */
+  --color-green-50: var(--color-blue-50);
+  --color-green-100: var(--color-blue-100);
+  --color-green-200: var(--color-blue-200);
+  --color-green-300: var(--color-blue-300);
+  --color-green-400: var(--color-blue-400);
+  --color-green-500: var(--color-blue-500);
+  --color-green-600: var(--color-blue-600);
+  --color-green-700: var(--color-blue-700);
+  --color-green-800: var(--color-blue-800);
+  --color-green-900: var(--color-blue-900);
+  --color-green-950: var(--color-blue-950);
+  --color-indigo-600: var(--color-blue-600);
+  --color-indigo-700: var(--color-blue-700);
+
+  font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Headings in the website's face and softer shade; never inside the resume. */
+.ui-sovereign :is(h1, h2, h3, h4):not(.resume-doc *) {
+  font-family: 'Space Grotesk', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  color: var(--color-gray-200);
+}
+/* No plain white text on the dark ground. */
+.ui-sovereign [class~='dark:text-white']:not(.resume-doc *) {
+  color: var(--color-gray-100);
+}
+
+/* Big areas are the darkest: the canvas behind the resume. */
+.ui-sovereign .ui-canvas,
+.ui-sovereign.ui-canvas {
+  background-color: var(--color-gray-950);
+}
+
+.ui-sovereign input:not([type='file']):not([type='checkbox']):not([type='radio']),
+.ui-sovereign select,
+.ui-sovereign textarea {
+  background-color: var(--color-gray-900);
+  border-color: var(--color-gray-700);
+  color: var(--color-gray-100);
+}
+.ui-sovereign input[type='checkbox'],
+.ui-sovereign input[type='radio'] {
+  accent-color: var(--color-blue-500);
+}
+.ui-sovereign input::placeholder,
+.ui-sovereign textarea::placeholder {
+  color: var(--color-gray-500);
+}
+.ui-sovereign textarea::-webkit-resizer {
+  background-color: var(--color-gray-900);
+}
+
 /* ---- Print styles ---- */
 @media print {
   /* Force light mode for print — prevents dark color-scheme (Brave/Chromium on Linux)

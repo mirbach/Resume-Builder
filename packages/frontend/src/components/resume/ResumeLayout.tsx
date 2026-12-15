@@ -71,7 +71,7 @@ export default function ResumeLayout({ resume, theme, lang }: Props) {
 
   return (
     <div
-      className="mx-auto bg-white shadow-lg min-h-[297mm]"
+      className="resume-doc mx-auto bg-white shadow-lg min-h-[297mm]"
       style={{
         maxWidth: '210mm',
         padding: `${pageMargins.top}px ${pageMargins.right}px ${pageMargins.bottom}px ${pageMargins.left}px`,
