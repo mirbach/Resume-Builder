@@ -292,11 +292,15 @@ const jwksCache = new Map<string, { keys: JwkKey[]; fetchedAt: number }>();
 
 async function fetchJson(url: string): Promise<unknown> {
   assertSafeUrl(url);
+  // Never follow a redirect: it could lead somewhere assertSafeUrl never saw. ('error' would say
+  // so directly, but Workers only accept that value behind a compatibility flag; 'manual' hands
+  // the 3xx back and we refuse it below.)
   const res = await fetch(url, {
-    redirect: 'error', // a redirect could lead somewhere assertSafeUrl never saw
+    redirect: 'manual',
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     headers: { Accept: 'application/json' },
   });
+  if (res.status >= 300 && res.status < 400) throw new Error('Unexpected redirect');
   if (!res.ok) throw new Error(`Unexpected HTTP ${res.status}`);
   return res.json();
 }
