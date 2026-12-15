@@ -5,7 +5,7 @@ import {
 interface AppSettings {
   auth: {
     enabled: boolean; provider: string; clientId: string; authority: string; redirectUri: string; scopes: string[];
-    adminRoleClaim?: string; adminRoleValue?: string;
+    adminRoleClaim?: string; adminRoleValue?: string; sessionAuth?: boolean;
   };
   translation: { deeplApiKey: string };
   ai: { provider: string; apiKey: string; model: string };
@@ -59,6 +59,10 @@ function validateSettings(input: unknown, existing: AppSettings): AppSettings {
     throw new SettingsError('auth.scopes is invalid');
   }
 
+  // Not touched by an old client that does not know the field: it keeps its stored value.
+  const sessionAuth = auth.sessionAuth === undefined ? existing.auth?.sessionAuth === true : auth.sessionAuth === true;
+  if (enabled && sessionAuth && !redirectUri) throw new SettingsError('Cookie sessions need a redirect URI');
+
   const adminRoleClaim = text(auth.adminRoleClaim, 'auth.adminRoleClaim', 200);
   const adminRoleValue = text(auth.adminRoleValue, 'auth.adminRoleValue', 200);
 
@@ -73,7 +77,7 @@ function validateSettings(input: unknown, existing: AppSettings): AppSettings {
 
   return {
     auth: {
-      enabled, provider, clientId, authority, redirectUri, scopes: scopes as string[],
+      enabled, provider, clientId, authority, redirectUri, scopes: scopes as string[], ...(sessionAuth ? { sessionAuth } : {}),
       ...(adminRoleClaim ? { adminRoleClaim } : {}),
       ...(adminRoleValue ? { adminRoleValue } : {}),
     },

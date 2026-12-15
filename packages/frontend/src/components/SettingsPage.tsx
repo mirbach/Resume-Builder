@@ -206,6 +206,22 @@ export default function SettingsPage({ onClose, isAdmin = true, uiStyle, onUiSty
                 placeholder="openid, profile, email"
               />
             </div>
+            <label className="flex items-start gap-2">
+              <input
+                type="checkbox"
+                checked={auth.sessionAuth === true}
+                onChange={(e) => updateAuth({ sessionAuth: e.target.checked })}
+                className="mt-1 rounded"
+              />
+              <span className="text-sm text-gray-700 dark:text-gray-300">
+                <span className="font-medium">Cookie sessions</span>{' '}
+                <span className="text-gray-400">
+                  (recommended on Cloudflare: the server signs you in and keeps you in an HttpOnly cookie, so no token
+                  is ever stored in the browser. Needs the Pages deployment; the self-hosted backend does not support it.
+                  Everyone is signed out when this changes.)
+                </span>
+              </span>
+            </label>
             <div>
               <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Admin role claim <span className="font-normal text-gray-400">(JWT claim name that identifies admins)</span></label>
               <input

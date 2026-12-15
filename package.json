@@ -13,7 +13,7 @@
     "cf:dev": "npm run build -w packages/frontend && wrangler pages dev packages/frontend/dist",
     "cf:deploy": "npm run build -w packages/frontend && wrangler pages deploy packages/frontend/dist",
     "kv:create": "wrangler kv namespace create RESUME_KV && wrangler kv namespace create RESUME_KV --preview",
-    "test:security": "tsx --test tests/helpers.test.mts tests/backend.test.mts"
+    "test:security": "tsx --test tests/helpers.test.mts tests/backend.test.mts tests/session.test.mts"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20260417.1",

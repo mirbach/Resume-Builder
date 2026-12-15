@@ -1,9 +1,16 @@
+import { sessionContext } from './session';
+
 // ---- Env binding ----
 
 export interface Env {
   RESUME_KV: KVNamespace;
   /** OIDC sub claim of the administrator. When set, only this user may modify settings. */
   ADMIN_SUB?: string;
+  /**
+   * Local development only ("true"): lets the identity provider be an http/loopback address so a
+   * mock provider can be used in tests. Never set this on a deployed instance.
+   */
+  ALLOW_LOCAL_IDP?: string;
 }
 
 // ---- Response helpers ----
@@ -45,9 +52,11 @@ interface AuthSettings {
   scopes: string[];
   adminRoleClaim?: string;
   adminRoleValue?: string;
+  /** true: the API signs people in itself and keeps them in an HttpOnly cookie session. */
+  sessionAuth?: boolean;
 }
 
-interface AppSettings {
+export interface AppSettings {
   auth: AuthSettings;
   translation: { deeplApiKey: string };
   ai: { provider: string; apiKey: string; model: string };
@@ -107,13 +116,20 @@ export function isPrivateHost(hostname: string): boolean {
   return false;
 }
 
-/** Throws unless the URL is an https URL without credentials that points at a public host. */
-export function assertSafeUrl(url: string): void {
+/**
+ * Throws unless the URL is an https URL without credentials that points at a public host.
+ * allowLocal (development only, see Env.ALLOW_LOCAL_IDP) also accepts http and private hosts.
+ */
+export function assertSafeUrl(url: string, allowLocal = false): void {
   let parsed: URL;
   try {
     parsed = new URL(url);
   } catch {
     throw new Error('Invalid URL');
+  }
+  if (allowLocal) {
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new Error('URL must use HTTP(S)');
+    return;
   }
   if (parsed.protocol !== 'https:') throw new Error('URL must use HTTPS');
   if (parsed.username || parsed.password) throw new Error('URL must not contain credentials');
@@ -147,7 +163,10 @@ export function isPlainObject(v: unknown): v is Record<string, unknown> {
 
 /** Maps an error thrown while handling a request to a response (HttpError keeps its status). */
 export function errorResponse(e: unknown, fallback: string): Response {
-  return e instanceof HttpError ? err(e.message, e.status) : err(fallback);
+  if (e instanceof HttpError) return err(e.message, e.status);
+  // Only the message is logged (never a token or a body), so `wrangler tail` shows what failed.
+  console.error(fallback, e instanceof Error ? e.message : 'unknown error');
+  return err(fallback);
 }
 
 /**
@@ -244,6 +263,8 @@ interface JwtClaims {
   exp?: number;
   nbf?: number;
   sub?: string;
+  nonce?: string;
+  [claim: string]: unknown;
 }
 
 const SUPPORTED_ALGS = ['RS256', 'RS384', 'RS512', 'ES256', 'ES384'];
@@ -288,10 +309,18 @@ async function importSigningKey(key: JwkKey, alg: string): Promise<CryptoKey> {
 // The identity provider's discovery document and signing keys, kept per isolate. Without this
 // every API call made two outbound requests, and a forged token (the issuer and client id are
 // public) could be used to hammer the identity provider.
+export interface Discovery {
+  issuer: string;
+  jwks_uri: string;
+  authorization_endpoint: string;
+  token_endpoint: string;
+  end_session_endpoint?: string;
+}
+const discoveryCache = new Map<string, { doc: Discovery; fetchedAt: number }>();
 const jwksCache = new Map<string, { keys: JwkKey[]; fetchedAt: number }>();
 
-async function fetchJson(url: string): Promise<unknown> {
-  assertSafeUrl(url);
+async function fetchJson(url: string, allowLocal: boolean): Promise<unknown> {
+  assertSafeUrl(url, allowLocal);
   // Never follow a redirect: it could lead somewhere assertSafeUrl never saw. ('error' would say
   // so directly, but Workers only accept that value behind a compatibility flag; 'manual' hands
   // the 3xx back and we refuse it below.)
@@ -305,7 +334,32 @@ async function fetchJson(url: string): Promise<unknown> {
   return res.json();
 }
 
-async function loadJwks(authority: string, forceRefresh: boolean): Promise<JwkKey[]> {
+/** The provider's discovery document, validated and cached for ten minutes. */
+export async function loadDiscovery(authority: string, allowLocal = false): Promise<Discovery> {
+  const base = authority.replace(/\/$/, '');
+  const cached = discoveryCache.get(base);
+  if (cached && Date.now() - cached.fetchedAt < JWKS_TTL_MS) return cached.doc;
+  try {
+    const raw = (await fetchJson(`${base}/.well-known/openid-configuration`, allowLocal)) as Record<string, unknown>;
+    for (const field of ['issuer', 'jwks_uri', 'authorization_endpoint', 'token_endpoint']) {
+      if (typeof raw[field] !== 'string') throw new Error('Bad discovery document');
+    }
+    // OIDC Discovery §4.3: the issuer in the document must equal the URL it was fetched from.
+    if ((raw.issuer as string).replace(/\/$/, '') !== base) throw new Error('Issuer mismatch in discovery document');
+    // Every endpoint the server will call or send a browser to must be safe too.
+    for (const field of ['jwks_uri', 'authorization_endpoint', 'token_endpoint', 'end_session_endpoint']) {
+      if (raw[field] !== undefined) assertSafeUrl(raw[field] as string, allowLocal);
+    }
+    const doc = raw as unknown as Discovery;
+    discoveryCache.set(base, { doc, fetchedAt: Date.now() });
+    return doc;
+  } catch (e) {
+    if (cached) return cached.doc; // provider briefly unreachable: keep serving what we know
+    throw e;
+  }
+}
+
+async function loadJwks(authority: string, forceRefresh: boolean, allowLocal: boolean): Promise<JwkKey[]> {
   const base = authority.replace(/\/$/, '');
   const cached = jwksCache.get(base);
   const age = cached ? Date.now() - cached.fetchedAt : Infinity;
@@ -313,11 +367,8 @@ async function loadJwks(authority: string, forceRefresh: boolean): Promise<JwkKe
   if (cached && forceRefresh && age < JWKS_REFRESH_COOLDOWN_MS) return cached.keys;
 
   try {
-    const config = (await fetchJson(`${base}/.well-known/openid-configuration`)) as { issuer?: unknown; jwks_uri?: unknown };
-    if (typeof config.jwks_uri !== 'string' || typeof config.issuer !== 'string') throw new Error('Bad discovery document');
-    // OIDC Discovery §4.3: the issuer in the document must equal the URL it was fetched from.
-    if (config.issuer.replace(/\/$/, '') !== base) throw new Error('Issuer mismatch in discovery document');
-    const jwks = (await fetchJson(config.jwks_uri)) as { keys?: unknown };
+    const { jwks_uri } = await loadDiscovery(authority, allowLocal);
+    const jwks = (await fetchJson(jwks_uri, allowLocal)) as { keys?: unknown };
     if (!Array.isArray(jwks.keys)) throw new Error('Bad JWKS document');
     const keys = jwks.keys as JwkKey[];
     jwksCache.set(base, { keys, fetchedAt: Date.now() });
@@ -328,11 +379,23 @@ async function loadJwks(authority: string, forceRefresh: boolean): Promise<JwkKe
   }
 }
 
+export interface VerifyOptions {
+  /** The nonce the login started with; when given the token must carry exactly this one. */
+  nonce?: string;
+  allowLocal?: boolean;
+}
+
 /**
- * Verify a JWT and return the sub claim on success, or null if invalid.
+ * Verify a JWT (signature, issuer, audience, expiry) and return its claims, or null if invalid.
  * Uses Web Crypto API (Cloudflare Workers compatible).
  */
-async function verifyJwt(token: string, authority: string, clientId: string): Promise<string | null> {
+export async function verifyJwtClaims(
+  token: string,
+  authority: string,
+  clientId: string,
+  opts: VerifyOptions = {},
+): Promise<JwtClaims | null> {
+  const allowLocal = opts.allowLocal === true;
   const parts = token.split('.');
   if (parts.length !== 3) return null;
 
@@ -362,10 +425,11 @@ async function verifyJwt(token: string, authority: string, clientId: string): Pr
   if (!clientId || !aud.includes(clientId)) return null;
 
   if (typeof claims.sub !== 'string' || !claims.sub) return null;
+  if (opts.nonce !== undefined && claims.nonce !== opts.nonce) return null;
 
   let keys: JwkKey[];
   try {
-    keys = await loadJwks(authority, false);
+    keys = await loadJwks(authority, false, allowLocal);
   } catch {
     return null;
   }
@@ -375,7 +439,7 @@ async function verifyJwt(token: string, authority: string, clientId: string): Pr
   if (!signingKey && header.kid) {
     // Unknown key id: the provider may have rotated its keys. Refresh once (rate limited).
     try {
-      signingKey = pick(await loadJwks(authority, true));
+      signingKey = pick(await loadJwks(authority, true, allowLocal));
     } catch {
       return null;
     }
@@ -405,7 +469,20 @@ async function verifyJwt(token: string, authority: string, clientId: string): Pr
     return null;
   }
 
-  return valid ? claims.sub : null;
+  return valid ? claims : null;
+}
+
+/** Whether verified claims make the user an administrator (role claim, or the ADMIN_SUB fallback). */
+export function isAdminFromClaims(claims: JwtClaims, auth: AuthSettings, env: Env): boolean {
+  const sub = claims.sub;
+  if (env.ADMIN_SUB && sub === env.ADMIN_SUB) return true;
+  if (!auth.adminRoleClaim || !auth.adminRoleValue) return false;
+  const raw = claims[auth.adminRoleClaim];
+  return Array.isArray(raw)
+    ? raw.includes(auth.adminRoleValue)
+    : raw !== null && typeof raw === 'object'
+      ? Object.prototype.hasOwnProperty.call(raw, auth.adminRoleValue)
+      : raw === auth.adminRoleValue;
 }
 
 /**
@@ -427,7 +504,7 @@ export function getSubFromToken(token: string): string | null {
  * Deterministically map a sub claim to a KV-safe userId string.
  * SHA-256 hex — same algorithm as the Express backend's subToUserId().
  */
-async function subToUserId(sub: string): Promise<string> {
+export async function subToUserId(sub: string): Promise<string> {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(sub));
   return Array.from(new Uint8Array(buf))
     .map((b) => b.toString(16).padStart(2, '0'))
@@ -467,6 +544,17 @@ export async function authGuard(request: Request, env: Env): Promise<Response | 
 
   if (!settings.auth?.enabled) return null;
 
+  const allowLocal = env.ALLOW_LOCAL_IDP === 'true';
+
+  // Cookie session: the API signed this person in itself and the browser holds no token.
+  const fromSession = await sessionContext(request, env);
+  if (fromSession instanceof Response) return fromSession;
+  if (fromSession) return fromSession;
+
+  // With cookie sessions switched on, a bearer token is no longer a credential at all.
+  if (settings.auth.sessionAuth) return err('Not signed in', 401);
+
+  // Legacy: the browser sends its ID token as a bearer credential.
   const authHeader = request.headers.get('Authorization');
   if (!authHeader?.startsWith('Bearer ')) {
     return err('Missing or invalid authorization header', 401);
@@ -474,29 +562,10 @@ export async function authGuard(request: Request, env: Env): Promise<Response | 
   const token = authHeader.slice(7);
   if (!token) return err('Empty token', 401);
 
-  // Validate JWT signature, expiry, issuer, and audience
   try {
-    const sub = await verifyJwt(token, settings.auth.authority, settings.auth.clientId);
-    if (!sub) return err('Invalid or expired token', 401);
-
-    // Determine admin status via role claim or ADMIN_SUB bootstrap fallback.
-    // The token has already been fully verified above — safe to read payload claims.
-    let isAdmin = false;
-    if (settings.auth.adminRoleClaim && settings.auth.adminRoleValue) {
-      try {
-        const parts = token.split('.');
-        const payload = JSON.parse(new TextDecoder().decode(base64UrlDecodeToBuffer(parts[1]))) as Record<string, unknown>;
-        const rawClaim = payload[settings.auth.adminRoleClaim];
-        isAdmin = Array.isArray(rawClaim)
-          ? rawClaim.includes(settings.auth.adminRoleValue)
-          : rawClaim !== null && typeof rawClaim === 'object'
-            ? Object.prototype.hasOwnProperty.call(rawClaim, settings.auth.adminRoleValue)
-            : rawClaim === settings.auth.adminRoleValue;
-      } catch { /* isAdmin stays false */ }
-    }
-    if (!isAdmin && env.ADMIN_SUB && sub === env.ADMIN_SUB) isAdmin = true;
-
-    return { userId: await subToUserId(sub), isAdmin };
+    const claims = await verifyJwtClaims(token, settings.auth.authority, settings.auth.clientId, { allowLocal });
+    if (!claims || !claims.sub) return err('Invalid or expired token', 401);
+    return { userId: await subToUserId(claims.sub), isAdmin: isAdminFromClaims(claims, settings.auth, env) };
   } catch {
     // Any unexpected error during validation → deny access (fail closed)
     return err('Token validation failed', 401);

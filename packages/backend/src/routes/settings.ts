@@ -93,6 +93,8 @@ router.put('/', async (req: Request, res: Response) => {
 
     const merged: AppSettings = {
       ...incoming,
+      // Cookie sessions exist only in the Cloudflare Pages API; this backend signs people in with tokens.
+      auth: { ...incoming.auth, sessionAuth: undefined } as AppSettings['auth'],
       translation: {
         deeplApiKey: incoming.translation?.deeplApiKey?.trim()
           ? incoming.translation.deeplApiKey
