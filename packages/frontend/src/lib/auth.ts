@@ -206,3 +206,42 @@ export async function buildLogoutUrl(auth: AuthSettings): Promise<string | null>
     return null;
   }
 }
+
+// ---- Cookie sessions (server-side sign-in) ----
+// The API runs the authorization code flow and keeps the user in an HttpOnly cookie; this code
+// never sees a token. See functions/_shared/session.ts.
+
+export interface SessionInfo {
+  authenticated: boolean;
+  user?: { name?: string; email?: string };
+  isAdmin?: boolean;
+}
+
+async function authApi<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`/api/auth/${path}`, {
+    credentials: 'same-origin',
+    ...init,
+    headers: { 'Content-Type': 'application/json' },
+  });
+  const body = (await res.json().catch(() => null)) as { success?: boolean; data?: T; error?: string } | null;
+  if (!res.ok || !body?.success) throw new Error(body?.error || 'Sign-in failed');
+  return body.data as T;
+}
+
+/** The address to send the browser to for signing in, for whichever mode is configured. */
+export async function startSignIn(auth: AuthSettings): Promise<string> {
+  if (!auth.sessionAuth) return buildAuthUrl(auth);
+  const { url } = await authApi<{ url: string }>('login', { method: 'POST', body: '{}' });
+  return url;
+}
+
+export const fetchSession = () => authApi<SessionInfo>('session');
+
+export const completeSignIn = (code: string, state: string) =>
+  authApi<SessionInfo>('callback', { method: 'POST', body: JSON.stringify({ code, state }) });
+
+/** Ends the session on the server; returns the identity provider's sign-out address, if any. */
+export async function endSession(): Promise<string | null> {
+  const { logoutUrl } = await authApi<{ logoutUrl: string | null }>('logout', { method: 'POST', body: '{}' });
+  return logoutUrl;
+}

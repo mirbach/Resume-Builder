@@ -4,7 +4,7 @@ import '@fontsource/space-grotesk/600.css';
 import '@fontsource/space-grotesk/700.css';
 import type { ResumeData, ResumeTheme, AppSettings, Language, ResolvedResume } from './lib/types';
 import { getResume, saveResume, getTheme, getThemes, getSettings, getPublicResume, setAuthToken, exportResumeJson, importResumeJson, AuthExpiredError } from './lib/api';
-import { buildAuthUrl, exchangeCodeForToken, getApiToken, storeToken, validateOAuthState, clearToken, buildLogoutUrl, isTokenExpired, getUser } from './lib/auth';
+import { startSignIn, exchangeCodeForToken, getApiToken, storeToken, validateOAuthState, clearToken, buildLogoutUrl, isTokenExpired, getUser, fetchSession, completeSignIn, endSession } from './lib/auth';
 import { resolveResume } from './lib/resolve';
 import ResumeEditor from './components/editor/ResumeEditor';
 import ResumeLayout from './components/resume/ResumeLayout';
@@ -118,13 +118,25 @@ export default function App() {
         setAppSettings(settings);
         setIsAdmin(settingsResp?.isAdmin ?? false);
 
+        // Cookie sessions: the browser holds no token. Ask the server who is signed in, and drop
+        // any token an earlier version left in this tab.
+        let signedIn = !!apiToken;
+        if (settings?.auth.enabled && settings.auth.sessionAuth) {
+          clearToken();
+          setAuthToken(null);
+          apiToken = null;
+          const session = await fetchSession().catch(() => null);
+          signedIn = session?.authenticated === true;
+          setCurrentUser(signedIn ? (session?.user ?? {}) : null);
+        }
+
         // If a 401 was caught mid-session, the token was cleared and a reload was triggered.
         // Pick that up here and redirect to sign-in before doing anything else.
         const reauthPending = sessionStorage.getItem(REAUTH_KEY) === '1';
         if (reauthPending) {
           sessionStorage.removeItem(REAUTH_KEY);
           if (settings?.auth.enabled) {
-            const url = await buildAuthUrl(settings.auth);
+            const url = await startSignIn(settings.auth);
             window.location.href = url;
             return;
           }
@@ -150,7 +162,7 @@ export default function App() {
         // Auth is enabled but there is no token: anyone may read the public resume.
         // Only the Edit button leads to sign-in. If no public resume is configured,
         // fall back to sign-in as before.
-        if (settings?.auth.enabled && !apiToken) {
+        if (settings?.auth.enabled && !signedIn) {
           try {
             const pub = await getPublicResume();
             setResumeData(pub.resume);
@@ -158,7 +170,7 @@ export default function App() {
             setMode('preview');
             return;
           } catch {
-            const url = await buildAuthUrl(settings.auth);
+            const url = await startSignIn(settings.auth);
             window.location.href = url;
             return;
           }
@@ -187,7 +199,7 @@ export default function App() {
 
         // Restore editor mode on refresh when the session is still authenticated.
         const wantsEditor = sessionStorage.getItem(APP_MODE_KEY) === 'editor';
-        if (wantsEditor && (!settings?.auth.enabled || apiToken)) {
+        if (wantsEditor && (!settings?.auth.enabled || signedIn)) {
           setMode('editor');
         }
       } catch (err) {
@@ -197,7 +209,7 @@ export default function App() {
           clearToken();
           setAuthToken(null);
           try {
-            window.location.href = await buildAuthUrl(settings.auth);
+            window.location.href = await startSignIn(settings.auth);
             return;
           } catch { /* fall through to load error if OIDC discovery itself fails */ }
         }
@@ -249,18 +261,26 @@ export default function App() {
     if (!code) return;
 
     const returnedState = params.get('state');
-    if (!validateOAuthState(returnedState)) {
+    const cookieMode = appSettings.auth.sessionAuth === true;
+    // Cookie sessions: the server checks the state itself against the cookie it set at the start.
+    if (cookieMode ? !returnedState : !validateOAuthState(returnedState)) {
       setAuthError('Authentication failed: invalid state parameter');
       window.history.replaceState({}, '', window.location.pathname);
       return;
     }
 
     setAuthLoading(true);
-    exchangeCodeForToken(code, appSettings.auth)
-      .then(async ({ accessToken, idToken }) => {
-        storeToken(accessToken, idToken);
-        setAuthToken(idToken ?? accessToken);
-        setCurrentUser(getUser());
+    const signIn: Promise<void> = cookieMode
+      ? completeSignIn(code, returnedState as string).then((session) => {
+          setCurrentUser(session.user ?? {});
+        })
+      : exchangeCodeForToken(code, appSettings.auth).then(({ accessToken, idToken }) => {
+          storeToken(accessToken, idToken);
+          setAuthToken(idToken ?? accessToken);
+          setCurrentUser(getUser());
+        });
+    signIn
+      .then(async () => {
         window.history.replaceState({}, '', window.location.pathname);
         // Refresh isAdmin now that we have a valid token
         const settingsResp = await getSettings().catch(() => null);
@@ -317,17 +337,27 @@ export default function App() {
       setMode('editor');
       return;
     }
-    // Already have a token
-    const token = getApiToken();
-    if (token) {
-      setAuthToken(token);
-      setMode('editor');
-      return;
+    if (appSettings.auth.sessionAuth) {
+      // Cookie session: the server knows whether this browser is signed in.
+      const session = await fetchSession().catch(() => null);
+      if (session?.authenticated) {
+        setCurrentUser(session.user ?? {});
+        setMode('editor');
+        return;
+      }
+    } else {
+      // Already have a token
+      const token = getApiToken();
+      if (token) {
+        setAuthToken(token);
+        setMode('editor');
+        return;
+      }
     }
     // Redirect to IDP
     try {
       setAuthLoading(true);
-      const url = await buildAuthUrl(appSettings.auth);
+      const url = await startSignIn(appSettings.auth);
       window.location.href = url;
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Failed to initiate authentication');
@@ -351,7 +381,7 @@ export default function App() {
 
     if (appSettings?.auth.enabled) {
       try {
-        logoutUrl = await buildLogoutUrl(appSettings.auth);
+        logoutUrl = appSettings.auth.sessionAuth ? await endSession() : await buildLogoutUrl(appSettings.auth);
       } catch {
         // fall through to local logout
       }

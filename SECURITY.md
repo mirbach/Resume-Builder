@@ -5,18 +5,35 @@ Report problems privately to the maintainer; please do not open a public issue.
 
 ## Sign-in and access
 
-- Sign-in is OpenID Connect (authorization code flow with PKCE, `state` checked). Tokens live in
-  `sessionStorage`, so they go away with the tab.
-- The API verifies the ID token itself (`functions/_shared/helpers.ts`): RS/ES signature against
-  the provider's published keys, and `iss`, `aud` (this client), `exp` (required), `nbf` and
-  `sub`. Keys are cached for 10 minutes and refreshed at most once a minute, so a forged token
-  cannot be used to hammer the identity provider.
+- **Cookie sessions** (Settings > Authentication > "Cookie sessions", Cloudflare Pages only): the API
+  runs the OpenID Connect authorization code flow with PKCE, `state` and `nonce` itself
+  (`functions/_shared/session.ts`). It checks the ID token once (signature, issuer, audience,
+  expiry, nonce) and then gives the browser only an opaque session id in an `HttpOnly`, `Secure`,
+  `SameSite=Lax` cookie (`__Host-rb_session`). No token ever reaches page JavaScript, and signing
+  out deletes the session on the server, so a copied cookie stops working. Sessions last at most
+  8 hours (or until the ID token expires, if sooner). The ID token is kept in KV only, to tell the
+  provider which session to end; the browser gets a one-time link instead of the provider's
+  sign-out address.
+  - Every state-changing request that carries the cookie must come from this very origin
+    (`Origin` header), on top of `SameSite=Lax`.
+  - A flow is tied to the browser that started it (`rb_flow` cookie) and works once, so an
+    authorization code pushed into somebody else's browser is refused.
+  - With cookie sessions on, a bearer token is no longer accepted by the API.
+  - To roll back, switch the setting off (or set `auth.sessionAuth` to `false` in the `settings`
+    KV entry); everyone signs in again.
+- **Legacy mode** (setting off, and the self-hosted backend): the browser keeps the ID token in
+  `sessionStorage` and sends it as a bearer token.
+- Token checks (`functions/_shared/helpers.ts`): RS/ES signature against the provider's published
+  keys, `iss`, `aud` (this client), `exp` (required), `nbf` and `sub`. Keys are cached for 10
+  minutes and refreshed at most once a minute, so a forged token cannot hammer the identity
+  provider. Redirects from the provider are never followed (use `redirect: 'manual'`: Workers
+  reject `'error'` unless a compatibility flag is set).
 - **The API fails closed.** If the settings cannot be read or parsed it answers 503 and lets nobody
   in. Missing settings are only treated as "first set-up, open" while the instance is empty
   (no `public:config` yet); a deployed instance with missing settings refuses everyone.
 - Only the owner's resume, the chosen theme and the owner's images are public (`/api/public` and
-  `/api/uploads/<owner>/...`). Everything else needs a token. Administrators are recognised by the
-  role claim in Settings or by `ADMIN_SUB`; the role names are not sent to anyone else.
+  `/api/uploads/<owner>/...`). Everything else needs a session. Administrators are recognised by
+  the role claim in Settings or by `ADMIN_SUB`; the role names are not sent to anyone else.
 
 ## Input and output
 
@@ -48,5 +65,7 @@ Report problems privately to the maintainer; please do not open a public issue.
 ## Checks
 
 - `npm run test:security` (also runs in CI): fail-closed behaviour, token checks with real signed
-  tokens, the SSRF guard, upload sniffing, body limits and the rate limiter.
+  tokens, cookie sessions against a fake identity provider (CSRF, replay, wrong nonce, sign-out),
+  the SSRF guard, upload sniffing, body limits and the rate limiter. The fake `fetch` rejects
+  `redirect: 'error'` like Workers do.
 - CI runs `npm audit --omit=dev --audit-level=high` on every push.

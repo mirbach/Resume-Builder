@@ -191,6 +191,8 @@ export interface AuthSettings {
   scopes: string[];
   adminRoleClaim?: string;
   adminRoleValue?: string;
+  /** The server signs people in and keeps them in an HttpOnly cookie session (no token in the browser). */
+  sessionAuth?: boolean;
 }
 
 export interface TranslationSettings {

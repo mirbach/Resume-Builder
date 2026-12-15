@@ -69,7 +69,12 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = String(input);
   if (discoveryRedirects) return new Response(null, { status: 302, headers: { Location: 'http://169.254.169.254/' } });
   if (url.endsWith('/.well-known/openid-configuration')) {
-    return Response.json({ issuer: discoveryIssuer, jwks_uri: `${AUTHORITY}/keys` });
+    return Response.json({
+      issuer: discoveryIssuer,
+      jwks_uri: `${AUTHORITY}/keys`,
+      authorization_endpoint: `${AUTHORITY}/authorize`,
+      token_endpoint: `${AUTHORITY}/token`,
+    });
   }
   if (url === `${AUTHORITY}/keys`) return Response.json({ keys: [publicJwk] });
   return new Response('not found', { status: 404 });
